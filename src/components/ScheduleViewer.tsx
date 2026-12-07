@@ -64,11 +64,11 @@ const resolveTeacherName = (val: string): string => {
     return 'นายกิจปกรณ์ พูนศิริ';
   }
 
-  if (clean.includes('จุฑารัตน์') || clean.includes('จฑารัตน์') || clean.includes('0801')) {
+  if (clean.includes('จุฑารัตน์') || clean.includes('จฑารัตน์') || clean.includes('0803')) {
     return 'นางสาวจุฑารัตน์ เกษนอก';
   }
 
-  if (clean.includes('พรทิวา') || clean.includes('0803')) {
+  if (clean.includes('พรทิวา') || clean.includes('0804')) {
     return 'นางสาวพรทิวา ร่มรื่น';
   }
 
@@ -80,15 +80,15 @@ const resolveTeacherName = (val: string): string => {
     return 'นางวรารัตน์ จรทะผา';
   }
 
-  if (clean.includes('พีรวุฒิ')) {
+  if (clean.includes('พีรวุฒิ') || clean.includes('0807')) {
     return 'นายพีรวุฒิ ขอบแก้ว';
   }
 
-  if (clean.includes('พีรญา') || clean.includes('0807')) {
+  if (clean.includes('พีรญา') || clean.includes('0808')) {
     return 'นางสาวพีรญา แคนติ';
   }
 
-  if (clean.includes('ปวีณา') || clean.includes('0808')) {
+  if (clean.includes('ปวีณา') || clean.includes('0809')) {
     return 'นางสาวปวีณา คอนนอก';
   }
 
@@ -102,6 +102,10 @@ const resolveTeacherName = (val: string): string => {
 
   if (clean.includes('ณัชญญา') || clean.includes('ณัชชญา') || clean.includes('กันหา') || clean.includes('0812')) {
     return 'นางสาวณัชญญา กันหา';
+  }
+
+  if (clean.includes('ชัชวาลย์') || clean.includes('เทียมใหม่')) {
+    return 'นายชัชวาลย์ เทียมใหม่';
   }
 
   if (clean.includes('christopher') || clean.includes('tanwie') || clean.includes('0813') || clean.includes('shu')) {
@@ -1411,26 +1415,15 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "นายกิจปกรณ์ พูนศิริ" (0802) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นายกิจปกรณ์ พูนศิริ" (0802) to fully match original schedule image
     const correctedKijpakornItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
-      {
-        day: monFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '234',
-        classLevel: '1/6',
-        rawRow: []
-      },
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/7',
@@ -1440,8 +1433,8 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/7',
@@ -1451,8 +1444,8 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/6',
@@ -1462,31 +1455,54 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/6',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+      {
+        day: monFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'โฮมรูม',
+        subjectCode: 'โฮมรูม',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '224',
+        classLevel: '2/6',
+        rawRow: []
+      },
+
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '224',
-        classLevel: '2/6',
+        room: '222',
+        classLevel: '2/10',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '222',
+        classLevel: '2/9',
         rawRow: []
       },
       {
         day: tueFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/7',
@@ -1496,22 +1512,11 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/6',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '234',
-        classLevel: '1/6',
         rawRow: []
       },
       {
@@ -1525,35 +1530,25 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      {
-        day: tueFormat,
-        period: '10',
-        timeRange: '16:00 - 16:50',
-        subject: 'PLC',
-        subjectCode: 'PLC',
-        teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '-',
-        classLevel: 'PLC',
-        rawRow: []
-      },
-      // พุธ (Wednesday)
+
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '211',
-        classLevel: '2/6',
+        room: '222',
+        classLevel: '2/10',
         rawRow: []
       },
       {
         day: wedFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/6',
@@ -1563,8 +1558,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/7',
@@ -1574,8 +1569,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/7',
@@ -1585,31 +1580,43 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/6',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+      {
+        day: wedFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'โฮมรูม',
+        subjectCode: 'โฮมรูม',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '224',
+        classLevel: '2/6',
+        rawRow: []
+      },
+
+      // วันพฤหัสบดี (Thursday)
       {
         day: thuFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '234',
-        classLevel: '1/6',
+        room: '222',
+        classLevel: '2/9',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/7',
@@ -1619,8 +1626,8 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/6',
@@ -1631,7 +1638,7 @@ export default function ScheduleViewer({
         period: '8',
         timeRange: '14:20 - 15:10',
         subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subjectCode: 'กิจกรรม',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '-',
         classLevel: '-',
@@ -1648,24 +1655,47 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+
+      // วันศุกร์ (Friday)
+      {
+        day: friFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '222',
+        classLevel: '2/9',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '222',
+        classLevel: '2/10',
+        rawRow: []
+      },
       {
         day: friFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '118',
+        room: '222',
         classLevel: '2/6',
         rawRow: []
       },
       {
         day: friFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/7',
@@ -1675,8 +1705,8 @@ export default function ScheduleViewer({
         day: friFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/6',
@@ -1692,29 +1722,52 @@ export default function ScheduleViewer({
         room: '-',
         classLevel: 'PLC',
         rawRow: []
-      }
-    ];
-
-    // High fidelity override for teacher "นางสาวจุฑารัตน์ เกษนอก" (0801) to fully match the Semester 2/2569 timetable
-    const correctedJutaratItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
+      },
+      // Semester 2/2569 additions (purple slots)
       {
         day: monFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '222',
-        classLevel: '2/9',
+        subject: 'อ21102',
+        subjectCode: 'อ21102',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '234',
+        classLevel: '1/6',
         rawRow: []
       },
       {
-        day: monFormat,
+        day: tueFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ21102',
+        subjectCode: 'อ21102',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '234',
+        classLevel: '1/6',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
         subject: 'อ21102',
         subjectCode: 'อ21102',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '234',
+        classLevel: '1/6',
+        rawRow: []
+      }
+    ];
+
+    // High fidelity override for teacher "นางสาวจุฑารัตน์ เกษนอก" (0803) to fully match original schedule image
+    const correctedJutaratItems: ScheduleItem[] = [
+      // วันจันทร์ (Monday)
+      {
+        day: monFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/2',
@@ -1724,8 +1777,8 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/8',
@@ -1733,10 +1786,21 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '234',
+        classLevel: '1/4',
+        rawRow: []
+      },
+      {
+        day: monFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/7',
@@ -1753,13 +1817,14 @@ export default function ScheduleViewer({
         classLevel: '2/3',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/1',
@@ -1769,8 +1834,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/8',
@@ -1778,21 +1843,21 @@ export default function ScheduleViewer({
       },
       {
         day: tueFormat,
-        period: '4',
-        timeRange: '11:00 - 11:50',
-        subject: 'อ31236*',
-        subjectCode: 'อ31236*',
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
-        classLevel: '4/6',
+        classLevel: '1/3',
         rawRow: []
       },
       {
         day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/2',
@@ -1802,8 +1867,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'ประชุมกรรมการวิชาการ',
-        subjectCode: 'ประชุมกรรมการวิชาการ',
+        subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
+        subjectCode: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
         classLevel: '-',
@@ -1813,8 +1878,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'ประชุมกรรมการวิชาการ',
-        subjectCode: 'ประชุมกรรมการวิชาการ',
+        subject: 'พัฒนาพื้นที่',
+        subjectCode: 'พัฒนาพื้นที่',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
         classLevel: '-',
@@ -1828,27 +1893,28 @@ export default function ScheduleViewer({
         subjectCode: 'PLC',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
-        classLevel: 'PLC',
+        classLevel: '-',
         rawRow: []
       },
-      // พุธ (Wednesday)
+
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '234',
-        classLevel: '1/7',
+        room: '222',
+        classLevel: '2/3',
         rawRow: []
       },
       {
         day: wedFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/4',
@@ -1858,22 +1924,11 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/1',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '222',
-        classLevel: '2/9',
         rawRow: []
       },
       {
@@ -1898,35 +1953,47 @@ export default function ScheduleViewer({
         classLevel: '2/3',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+
+      // วันพฤหัสฯ (Thursday)
       {
         day: thuFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '222',
-        classLevel: '2/9',
+        room: '234',
+        classLevel: '1/3',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '234',
+        classLevel: '1/7',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '234',
-        classLevel: '1/4',
+        room: '222',
+        classLevel: '2/3',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/8',
@@ -1947,8 +2014,8 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
         classLevel: '-',
@@ -1965,13 +2032,14 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+
+      // วันศุกร์ (Friday)
       {
         day: friFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/4',
@@ -1981,8 +2049,8 @@ export default function ScheduleViewer({
         day: friFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/2',
@@ -1992,8 +2060,8 @@ export default function ScheduleViewer({
         day: friFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/1',
@@ -2001,24 +2069,35 @@ export default function ScheduleViewer({
       },
       {
         day: friFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
-        classLevel: '1/7',
+        classLevel: '1/3',
         rawRow: []
       },
       {
         day: friFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ32236*',
-        subjectCode: 'อ32236*',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '231',
-        classLevel: '5/6',
+        room: '222',
+        classLevel: '2/3',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '234',
+        classLevel: '1/7',
         rawRow: []
       },
       {
@@ -2031,18 +2110,74 @@ export default function ScheduleViewer({
         room: '-',
         classLevel: 'PLC',
         rawRow: []
+      },
+      // Semester 2/2569 additions (purple slots)
+      {
+        day: monFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '222',
+        classLevel: '2/9',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '222',
+        classLevel: '2/9',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '222',
+        classLevel: '2/9',
+        rawRow: []
       }
     ];
 
-    // High fidelity override for teacher "นางสาวพรทิวา ร่มรื่น" (0803) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นางสาวพรทิวา ร่มรื่น" (0804) to fully match original schedule image
     const correctedPorntivaItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
+      // วันจันทร์ (Monday)
+      {
+        day: monFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '234',
+        classLevel: '1/6',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/5',
+        rawRow: []
+      },
       {
         day: monFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/7',
@@ -2050,88 +2185,45 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/8',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/10',
+        classLevel: '2/2',
         rawRow: []
       },
       {
         day: monFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/1',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/10',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/3',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/7',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/8',
+        room: '234',
+        classLevel: '1/6',
         rawRow: []
       },
       {
         day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/2',
@@ -2156,29 +2248,19 @@ export default function ScheduleViewer({
         subjectCode: 'PLC',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '-',
-        classLevel: 'PLC',
+        classLevel: '-',
         rawRow: []
       },
-      // พุธ (Wednesday)
+
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/1',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ21208',
-        subjectCode: 'อ21208',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
+        room: '234',
         classLevel: '1/6',
         rawRow: []
       },
@@ -2186,8 +2268,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/7',
@@ -2195,24 +2277,24 @@ export default function ScheduleViewer({
       },
       {
         day: wedFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '234',
-        classLevel: '1/10',
+        room: '222',
+        classLevel: '2/5',
         rawRow: []
       },
       {
         day: wedFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/3',
+        room: '234',
+        classLevel: '1/10',
         rawRow: []
       },
       {
@@ -2226,13 +2308,25 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+      {
+        day: wedFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/1',
+        rawRow: []
+      },
+
+      // วันพฤหัสบดี (Thursday)
       {
         day: thuFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '234',
         classLevel: '1/10',
@@ -2242,30 +2336,41 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/2',
+        classLevel: '2/1',
         rawRow: []
       },
       {
         day: thuFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21207',
+        subjectCode: 'อ21207',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/3',
+        classLevel: '1/6',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'เตรียมสอบ ONET ม.3',
+        subjectCode: 'เตรียมสอบ ONET ม.3',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '-',
+        classLevel: '-',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '-',
         classLevel: '-',
@@ -2282,16 +2387,139 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+
+      // วันศุกร์ (Friday)
       {
         day: friFormat,
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/2',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '234',
+        classLevel: '1/10',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/5',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/7',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'ซ่อมเสริม คณะสี PLC',
+        subjectCode: 'ซ่อมเสริม คณะสี PLC',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '-',
+        classLevel: 'PLC',
+        rawRow: []
+      },
+      // Semester 2/2569 additions (purple slots)
+      {
+        day: monFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/8',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ22102*',
+        subjectCode: 'อ22102*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/10',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/10',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
         subject: 'อ22102',
         subjectCode: 'อ22102',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/2',
+        classLevel: '2/3',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/8',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ22102*',
+        subjectCode: 'อ22102*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/3',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/3',
         rawRow: []
       },
       {
@@ -2314,39 +2542,6 @@ export default function ScheduleViewer({
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/8',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '234',
-        classLevel: '1/10',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/1',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '9',
-        timeRange: '15:10 - 16:00',
-        subject: 'ซ่อมเสริม คณะสี PLC',
-        subjectCode: 'ซ่อมเสริม คณะสี PLC',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '-',
-        classLevel: 'PLC',
         rawRow: []
       }
     ];
@@ -3218,48 +3413,37 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "นางสาวพีรญา แคนติ" (0807) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นางสาวพีรญา แคนติ" (0808) to fully match original schedule image
     const correctedPeerayaItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
-      {
-        day: monFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/10',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/7',
-        rawRow: []
-      },
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/6',
+        classLevel: '5/8',
         rawRow: []
       },
       {
         day: monFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '6/6',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/4',
@@ -3267,10 +3451,10 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/2',
@@ -3280,31 +3464,31 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/1',
         rawRow: []
       },
-      // อังคาร (Tuesday)
-      {
-        day: tueFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/2',
-        rawRow: []
-      },
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/8',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/10',
@@ -3312,24 +3496,13 @@ export default function ScheduleViewer({
       },
       {
         day: tueFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/6',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/4',
+        classLevel: '6/7',
         rawRow: []
       },
       {
@@ -3337,10 +3510,21 @@ export default function ScheduleViewer({
         period: '8',
         timeRange: '14:20 - 15:10',
         subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
-        subjectCode: 'โฮมรูม',
+        subjectCode: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '-',
         classLevel: '-',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/4',
         rawRow: []
       },
       {
@@ -3354,46 +3538,24 @@ export default function ScheduleViewer({
         classLevel: 'PLC',
         rawRow: []
       },
-      // พุธ (Wednesday)
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '231',
-        classLevel: '6/7',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/1',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '4',
-        timeRange: '11:00 - 11:50',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/7',
+        classLevel: '5/3',
         rawRow: []
       },
       {
         day: wedFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/2',
@@ -3403,64 +3565,42 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        subjectCode: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '9',
-        timeRange: '15:10 - 16:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/4',
-        rawRow: []
-      },
-      // พฤหัสบดี (Thursday)
-      {
-        day: thuFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '6/6',
         rawRow: []
       },
       {
-        day: thuFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        day: wedFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/1',
         rawRow: []
       },
+      // วันพฤหัสบดี (Thursday)
       {
         day: thuFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
-        room: '231',
-        classLevel: '6/7',
+        room: '233',
+        classLevel: '5/3',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/10',
@@ -3468,47 +3608,69 @@ export default function ScheduleViewer({
       },
       {
         day: thuFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/1',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '-',
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
       {
-        day: friFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
+        day: thuFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '6/6',
+        classLevel: '5/4',
+        rawRow: []
+      },
+      // วันศุกร์ (Friday)
+      {
+        day: friFormat,
+        period: '4',
+        timeRange: '11:00 - 11:50',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '6/7',
         rawRow: []
       },
       {
         day: friFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/6',
+        classLevel: '5/8',
         rawRow: []
       },
       {
         day: friFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/7',
+        classLevel: '5/3',
         rawRow: []
       },
       {
@@ -3521,18 +3683,52 @@ export default function ScheduleViewer({
         room: '-',
         classLevel: 'PLC',
         rawRow: []
+      },
+      // Semester 2/2569 additions (purple slots)
+      {
+        day: monFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ32102',
+        subjectCode: 'อ32102',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/7',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '4',
+        timeRange: '11:00 - 11:50',
+        subject: 'อ32102',
+        subjectCode: 'อ32102',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/7',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ32102',
+        subjectCode: 'อ32102',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/7',
+        rawRow: []
       }
     ];
 
-    // High fidelity override for teacher "นางสาวปวีณา คอนนอก" (0808) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นางสาวปวีณา คอนนอก" (0809) to fully match original schedule image
     const correctedPaveenaItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/6',
@@ -3540,10 +3736,10 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '4',
-        timeRange: '11:00 - 11:50',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/3',
@@ -3551,10 +3747,10 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/2',
@@ -3562,33 +3758,22 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
-        teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
-        classLevel: '4/7',
-        rawRow: []
-      },
-      {
-        day: monFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
         subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
-        subjectCode: 'โฮมรูม',
+        subjectCode: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '-',
         classLevel: '-',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/10',
@@ -3598,8 +3783,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/6',
@@ -3609,8 +3794,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/5',
@@ -3620,8 +3805,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/8',
@@ -3631,11 +3816,11 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
-        classLevel: '4/4',
+        classLevel: '4/3',
         rawRow: []
       },
       {
@@ -3660,13 +3845,13 @@ export default function ScheduleViewer({
         classLevel: 'PLC',
         rawRow: []
       },
-      // พุธ (Wednesday)
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/10',
@@ -3676,8 +3861,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/8',
@@ -3687,8 +3872,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/4',
@@ -3696,68 +3881,46 @@ export default function ScheduleViewer({
       },
       {
         day: wedFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
-        classLevel: '4/2',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        subjectCode: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
-        room: '-',
-        classLevel: '-',
+        room: '224',
+        classLevel: '4/7',
         rawRow: []
       },
       {
         day: wedFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/5',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+      // วันพฤหัสบดี (Thursday)
       {
         day: thuFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/5',
-        rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
-        classLevel: '4/3',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
+        room: '224',
         classLevel: '4/7',
         rawRow: []
       },
@@ -3765,8 +3928,8 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/4',
@@ -3776,19 +3939,19 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'เตรียมสอบ ONET ม.3',
-        subjectCode: 'เตรียมสอบ ONET ม.3',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
-        room: '-',
-        classLevel: '-',
+        room: '223',
+        classLevel: '4/8',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '-',
         classLevel: '-',
@@ -3798,20 +3961,31 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/2',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+      // วันศุกร์ (Friday)
+      {
+        day: friFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
+        teacher: 'นางสาวปวีณา คอนนอก',
+        room: '223',
+        classLevel: '4/4',
+        rawRow: []
+      },
       {
         day: friFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/10',
@@ -3819,10 +3993,10 @@ export default function ScheduleViewer({
       },
       {
         day: friFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/3',
@@ -3830,13 +4004,13 @@ export default function ScheduleViewer({
       },
       {
         day: friFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
-        classLevel: '4/8',
+        classLevel: '4/2',
         rawRow: []
       },
       {
@@ -3848,6 +4022,40 @@ export default function ScheduleViewer({
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '-',
         classLevel: 'PLC',
+        rawRow: []
+      },
+      // Semester 2/2569 additions (purple slots)
+      {
+        day: monFormat,
+        period: '4',
+        timeRange: '11:00 - 11:50',
+        subject: 'อ31102*',
+        subjectCode: 'อ31102*',
+        teacher: 'นางสาวปวีณา คอนนอก',
+        room: '223',
+        classLevel: '4/3',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นางสาวปวีณา คอนนอก',
+        room: '223',
+        classLevel: '4/3',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นางสาวปวีณา คอนนอก',
+        room: '223',
+        classLevel: '4/3',
         rawRow: []
       }
     ];
@@ -4770,26 +4978,26 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "Mr.Christopher Shu Tanwie" (0813) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "Mr.Christopher Shu Tanwie" (0813) to fully match original schedule image
     const correctedChristopherItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/6',
+        room: '234',
+        classLevel: '1/6',
         rawRow: []
       },
       {
         day: monFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
         room: '234',
         classLevel: '1/9',
@@ -4797,222 +5005,178 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '4',
+        timeRange: '11:00 - 11:50',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/9',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '222',
-        classLevel: '2/5',
+        room: '233',
+        classLevel: '5/8',
         rawRow: []
       },
       {
         day: monFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ23205',
+        subjectCode: 'อ23205',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '222',
-        classLevel: '2/4',
+        room: '224',
+        classLevel: '3/10',
         rawRow: []
       },
       {
         day: monFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/1',
+        room: '233',
+        classLevel: '5/2',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ33245',
+        subjectCode: 'อ33245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/6',
+        room: '231',
+        classLevel: '6/9',
         rawRow: []
       },
       {
         day: tueFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '234',
-        classLevel: '1/3',
+        room: '222',
+        classLevel: '5/9',
         rawRow: []
       },
       {
         day: tueFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '222',
-        classLevel: '2/4',
+        room: '233',
+        classLevel: '5/10',
         rawRow: []
       },
       {
         day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/7',
+        room: '234',
+        classLevel: '1/2',
         rawRow: []
       },
-      {
-        day: tueFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
-        subjectCode: 'โฮมรูม',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '10',
-        timeRange: '16:00 - 16:50',
-        subject: 'PLC',
-        subjectCode: 'PLC',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '-',
-        classLevel: 'PLC',
-        rawRow: []
-      },
-      // พุธ (Wednesday)
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31245',
+        subjectCode: 'อ31245',
         teacher: 'Mr.Christopher Shu Tanwie',
         room: '223',
-        classLevel: '4/9',
+        classLevel: '4/10',
         rawRow: []
       },
       {
         day: wedFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
         room: '234',
-        classLevel: '1/3',
+        classLevel: '1/4',
         rawRow: []
       },
       {
         day: wedFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
+        teacher: 'Mr.Christopher Shu Tanwie',
+        room: '234',
+        classLevel: '1/10',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
+        teacher: 'Mr.Christopher Shu Tanwie',
+        room: '233',
+        classLevel: '5/1',
+        rawRow: []
+      },
+      // วันพฤหัสบดี (Thursday)
+      {
+        day: thuFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
+        teacher: 'Mr.Christopher Shu Tanwie',
+        room: '223',
+        classLevel: '5/5',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
+        teacher: 'Mr.Christopher Shu Tanwie',
+        room: '234',
+        classLevel: '1/7',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/1',
+        room: '233',
+        classLevel: '5/3',
         rawRow: []
       },
       {
-        day: wedFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '222',
-        classLevel: '2/5',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        day: thuFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
         room: '234',
-        classLevel: '1/9',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        subjectCode: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      // พฤหัสบดี (Thursday)
-      {
-        day: thuFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/7',
-        rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '234',
-        classLevel: '1/3',
-        rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/1',
+        classLevel: '1/8',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'English Language Club',
+        subjectCode: 'English Language Club',
         teacher: 'Mr.Christopher Shu Tanwie',
         room: '-',
         classLevel: '-',
@@ -5022,89 +5186,56 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'พัฒนาพื้นที่',
-        subjectCode: 'พัฒนาพื้นที่',
+        subject: 'อ32245',
+        subjectCode: 'อ32245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '-',
-        classLevel: '-',
+        room: '233',
+        classLevel: '5/4',
         rawRow: []
       },
-      // ศุกร์ (Friday)
-      {
-        day: friFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '222',
-        classLevel: '2/4',
-        rawRow: []
-      },
+      // วันศุกร์ (Friday)
       {
         day: friFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ33245',
+        subjectCode: 'อ33245',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/6',
+        room: '231',
+        classLevel: '6/10',
         rawRow: []
       },
       {
         day: friFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/7',
+        room: '234',
+        classLevel: '1/1',
         rawRow: []
       },
       {
         day: friFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
         room: '234',
-        classLevel: '1/9',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '222',
-        classLevel: '2/5',
+        classLevel: '1/3',
         rawRow: []
       },
       {
         day: friFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ21205',
+        subjectCode: 'อ21205',
         teacher: 'Mr.Christopher Shu Tanwie',
-        room: '223',
-        classLevel: '4/9',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '9',
-        timeRange: '15:10 - 16:00',
-        subject: 'ซ่อมเสริม คณะสี PLC',
-        subjectCode: 'ซ่อมเสริม คณะสี PLC',
-        teacher: 'Mr.Christopher Shu Tanwie',
-        room: '-',
-        classLevel: 'PLC',
+        room: '234',
+        classLevel: '1/5',
         rawRow: []
       }
     ];
@@ -5600,6 +5731,43 @@ export default function ScheduleViewer({
       }
     ];
 
+    // Semester 2/2569 additions for teacher "นายชัชวาลย์ เทียมใหม่" (new teacher; purple slots in the timetable)
+    const correctedChatchawanItems: ScheduleItem[] = [
+      {
+        day: monFormat,
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '222',
+        classLevel: '2/5',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '222',
+        classLevel: '2/5',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ22102*',
+        subjectCode: 'อ22102*',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '222',
+        classLevel: '2/5',
+        rawRow: []
+      }
+    ];
+
     // High fidelity override for teacher "MissLi Xianling" (0816) to fully match original schedule image
     const correctedLiXianlingItems: ScheduleItem[] = [
       // วันจันทร์ (Monday)
@@ -5747,9 +5915,9 @@ export default function ScheduleViewer({
       !item.teacher.includes('กิจปกรณ์') && 
       !item.teacher.includes('0802') &&
       !item.teacher.includes('จุฑารัตน์') &&
-      !item.teacher.includes('0801') &&
       !item.teacher.includes('0803') &&
       !item.teacher.includes('พรทิวา') &&
+      !item.teacher.includes('0804') &&
       !item.teacher.includes('สิริยา') &&
       !item.teacher.includes('0805') &&
       !item.teacher.includes('วรารัตน์') &&
@@ -5759,12 +5927,14 @@ export default function ScheduleViewer({
       !item.teacher.includes('พีรญา') &&
       !item.teacher.includes('0808') &&
       !item.teacher.includes('ปวีณา') &&
+      !item.teacher.includes('0809') &&
       !item.teacher.includes('รุ่งทิวา') &&
       !item.teacher.includes('0810') &&
       !item.teacher.includes('ประภาณัท') &&
       !item.teacher.includes('0811') &&
       !item.teacher.includes('ณัชญญา') &&
       !item.teacher.includes('0812') &&
+      !item.teacher.includes('ชัชวาลย์') &&
       !item.teacher.includes('christopher') &&
       !item.teacher.includes('0813') &&
       !item.teacher.includes('shu') &&
@@ -5796,6 +5966,7 @@ export default function ScheduleViewer({
       ...correctedPrapanatItems,
       ...correctedNatchayaItems,
       ...correctedChristopherItems,
+      ...correctedChatchawanItems,
       ...correctedKennethItems,
       ...correctedJudyItems,
       ...correctedLiXianlingItems
