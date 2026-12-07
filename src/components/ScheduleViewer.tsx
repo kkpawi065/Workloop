@@ -5731,8 +5731,42 @@ export default function ScheduleViewer({
       }
     ];
 
-    // Semester 2/2569 additions for teacher "นายชัชวาลย์ เทียมใหม่" (new teacher; purple slots in the timetable)
+    // Semester 2/2569 full timetable for teacher "นายชัชวาลย์ เทียมใหม่" (separate teacher from Mr.Christopher Shu Tanwie)
     const correctedChatchawanItems: ScheduleItem[] = [
+      // จันทร์ (Monday)
+      {
+        day: monFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/6',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ21102',
+        subjectCode: 'อ21102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '234',
+        classLevel: '1/9',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/9',
+        rawRow: []
+      },
       {
         day: monFormat,
         period: '5',
@@ -5742,6 +5776,129 @@ export default function ScheduleViewer({
         teacher: 'นายชัชวาลย์ เทียมใหม่',
         room: '222',
         classLevel: '2/5',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '222',
+        classLevel: '2/4',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/1',
+        rawRow: []
+      },
+      // อังคาร (Tuesday)
+      {
+        day: tueFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/6',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ21102*',
+        subjectCode: 'อ21102*',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '234',
+        classLevel: '1/3',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ22102',
+        subjectCode: 'อ22102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '222',
+        classLevel: '2/4',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/7',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
+        subjectCode: 'โฮมรูม',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '-',
+        classLevel: '-',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '10',
+        timeRange: '16:00 - 16:50',
+        subject: 'PLC',
+        subjectCode: 'PLC',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '-',
+        classLevel: 'PLC',
+        rawRow: []
+      },
+      // พุธ (Wednesday)
+      {
+        day: wedFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/9',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ21102',
+        subjectCode: 'อ21102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '234',
+        classLevel: '1/3',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '4',
+        timeRange: '11:00 - 11:50',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/1',
         rawRow: []
       },
       {
@@ -5756,6 +5913,129 @@ export default function ScheduleViewer({
         rawRow: []
       },
       {
+        day: wedFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ21102*',
+        subjectCode: 'อ21102*',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '234',
+        classLevel: '1/9',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
+        subjectCode: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '-',
+        classLevel: '-',
+        rawRow: []
+      },
+      // พฤหัสบดี (Thursday)
+      {
+        day: thuFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/7',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ21102',
+        subjectCode: 'อ21102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '234',
+        classLevel: '1/3',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ31102*',
+        subjectCode: 'อ31102*',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/1',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '-',
+        classLevel: '-',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'พัฒนาพื้นที่',
+        subjectCode: 'พัฒนาพื้นที่',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '-',
+        classLevel: '-',
+        rawRow: []
+      },
+      // ศุกร์ (Friday)
+      {
+        day: friFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22102*',
+        subjectCode: 'อ22102*',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '222',
+        classLevel: '2/4',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/6',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ31102',
+        subjectCode: 'อ31102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/7',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ21102',
+        subjectCode: 'อ21102',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '234',
+        classLevel: '1/9',
+        rawRow: []
+      },
+      {
         day: friFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
@@ -5764,6 +6044,28 @@ export default function ScheduleViewer({
         teacher: 'นายชัชวาลย์ เทียมใหม่',
         room: '222',
         classLevel: '2/5',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ31102*',
+        subjectCode: 'อ31102*',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '223',
+        classLevel: '4/9',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'ซ่อมเสริม คณะสี PLC',
+        subjectCode: 'ซ่อมเสริม คณะสี PLC',
+        teacher: 'นายชัชวาลย์ เทียมใหม่',
+        room: '-',
+        classLevel: 'PLC',
         rawRow: []
       }
     ];
