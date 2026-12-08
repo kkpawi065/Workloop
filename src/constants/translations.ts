@@ -28,7 +28,7 @@ export const translations = {
     clear: "CLEAR",
     openWorksheet: "Open Source Worksheet",
     loginTitle: "Access Secure Dashboard",
-    loginSub: "Connect your Google Workspace to synchronize real-time data tracking, automated analytics, and geometric visualization modules.",
+    loginSub: "Connect your Google Workspace to synchronise real-time data tracking, automated analytics, and geometric visualisation modules.",
     enterpriseReady: "Enterprise Ready",
     weekStarting: "Week starting",
     evaluations: "evaluations",

@@ -123,7 +123,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
       return lang === 'th' ? `${diffHr} ชม.ที่แล้ว` : `${diffHr}h ago`;
     }
     const date = new Date(timestamp);
-    return date.toLocaleDateString(lang === 'th' ? 'th-TH' : 'en-US', { month: 'short', day: 'numeric' });
+    return date.toLocaleDateString(lang === 'th' ? 'th-TH' : 'en-GB', { month: 'short', day: 'numeric' });
   };
 
   const translateDay = (day: string) => {
@@ -401,7 +401,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
               ? 'bg-purple-500/15 border-purple-400/30 text-purple-700 dark:text-purple-300 dark:bg-purple-500/20 dark:border-purple-400/30 ring-1 ring-purple-400/20' 
               : 'bg-white/10 hover:bg-white/20 border-white/20 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/10'
           }`}
-          title={lang === 'th' ? 'ศูนย์แจ้งเตือนสด' : 'Live Notification Center'}
+          title={lang === 'th' ? 'ศูนย์แจ้งเตือนสด' : 'Live Notification Centre'}
         >
           <Bell className={`w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-[18px] lg:h-[18px] transition-colors ${totalUnread > 0 ? "text-pink-500 animate-wiggle" : "text-purple-600/70 dark:text-purple-300/60"}`} />
           {totalUnread > 0 && (
@@ -438,7 +438,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
                   <div>
                     <h3 className={`font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-1.5 ${theme === 'dark' ? 'text-white' : 'text-purple-950'}`}>
                       <Sparkles className="w-4 h-4 text-pink-500 animate-spin" style={{ animationDuration: '6s' }} />
-                      {lang === 'th' ? 'ศูนย์การแจ้งเตือนและการ์ดด่วน' : 'Live Center Updates'}
+                      {lang === 'th' ? 'ศูนย์การแจ้งเตือนและการ์ดด่วน' : 'Live Centre Updates'}
                     </h3>
                     <p className={`text-[9.5px] font-bold ${theme === 'dark' ? 'text-slate-550' : 'color-purple-400 text-purple-450'}`}>
                       {lang === 'th' ? `ข้อมูลเรียลไทม์ (${totalUnread} แดชบอร์ดสำคัญ)` : `${totalUnread} urgent feeds waiting`}
