@@ -39,8 +39,8 @@ export default function AIChatbot({ theme, lang, teacherData, studentData, sched
     { text: '📅 ขอเช็กตารางและตารางสอนที่มีอยู่', query: 'ช่วยวิเคราะห์ตารางกิจกรรมการเรียนรู้แบบสั้นๆ กระชับตามตารางสอนที่ได้รับมอบหมาย' },
     { text: '💡 ขอแนวทางจัดการห้องเรียนให้ตื่นตัว', query: 'ต้องการเทคนิคจัดการห้องเรียนไทย 5 วิธีที่น่าสนใจในการดึงผู้เรียนให้ตื่นเต้นและมีส่วนร่วม' },
   ] : [
-    { text: '📋 Check Monitoring & Feedback Data', query: 'Please analyze and summarize the feedback and improvement points for foreign teachers from current student evaluations.' },
-    { text: '📊 Analyze my teaching metrics', query: 'Analyze my student evaluation stats and qualitative feedback highlight of points to improve.' },
+    { text: '📋 Check Monitoring & Feedback Data', query: 'Please analyse and summarise the feedback and improvement points for foreign teachers from current student evaluations.' },
+    { text: '📊 Analyse my teaching metrics', query: 'Analyse my student evaluation stats and qualitative feedback highlight of points to improve.' },
     { text: '📅 Check my schedules summary', query: 'Check my schedule and give me a sweet overview of my teaching table.' },
     { text: '💡 Tips to engage passive classrooms', query: 'Give me 5 actionable, fun tips for engaging Thai students in bilingual classes.' },
   ];
@@ -141,7 +141,7 @@ I am here to help you analyze schedules, student evaluations, and school teachin
           role: 'model',
           text: lang === 'th' 
             ? '❌ เกิดข้อผิดพลาดในการเชื่อมต่อกับเซิร์ฟเวอร์ AI กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตหรือลองอีกครั้งภายหลังค่ะ' 
-            : '❌ A network connection error occured while contacting the AI node. Please verify your connection and try again.',
+            : '❌ A network connection error occurred while contacting the AI node. Please verify your connection and try again.',
           timestamp: new Date(),
         }
       ]);

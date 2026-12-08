@@ -949,7 +949,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       return lang === 'th' ? `${diffHr} ชม.ที่แล้ว` : `${diffHr}h ago`;
     }
     const date = new Date(timestamp);
-    return date.toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
   };
 
   const [teacherData, setTeacherData] = useState<SpreadsheetData | null>(() => getLocalSheetCache(teacherId));
@@ -2017,7 +2017,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       console.error("Refresh error:", err);
       setNotification({
         type: 'error',
-        text: lang === 'th' ? 'รีเฟรชข้อมูลล้มเหลว กรุณาลองใหม่อีกครั้ง' : 'Failed to synchronize latest data. Please try again.'
+        text: lang === 'th' ? 'รีเฟรชข้อมูลล้มเหลว กรุณาลองใหม่อีกครั้ง' : 'Failed to synchronise latest data. Please try again.'
       });
       setTimeout(() => setNotification(null), 3550);
     } finally {
@@ -3330,13 +3330,13 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 ? (theme === 'dark' ? "bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-500/30" : "bg-fuchsia-50 text-fuchsia-700 shadow-sm border border-fuchsia-100") 
                 : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-fuchsia-400" : "text-slate-400 hover:bg-fuchsia-50/50 hover:text-fuchsia-600")
             )}
-            title={lang === 'th' ? 'ทำเนียบเกียรติยศครู' : 'Teacher Honor Board'}
+            title={lang === 'th' ? 'ทำเนียบเกียรติยศครู' : 'Teacher Honour Board'}
           >
             {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'honor' ? "bg-fuchsia-500" : "bg-transparent group-hover:bg-fuchsia-300")} />}
             <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-fuchsia-500" />
             {!sidebarCollapsed && (
               <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
-                {lang === 'th' ? 'ทำเนียบเกียรติยศ' : 'Teacher Honor'}
+                {lang === 'th' ? 'ทำเนียบเกียรติยศ' : 'Teacher Honour'}
               </span>
             )}
           </button>
@@ -3635,7 +3635,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 {isSyncing ? t.liveSyncing : t.liveSyncActive}
               </span>
               <span className="text-[8px] lg:text-[9px] opacity-75 hidden sm:inline border-l pl-1.5 border-emerald-200 dark:border-slate-800 font-mono font-medium">
-                {new Date(lastSyncChecked).toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                {new Date(lastSyncChecked).toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
             </div>
 
@@ -3816,7 +3816,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   {[
                     { label: t.totalEntries, value: rows.length.toLocaleString(), color: "purple", trend: "+12.5% this week" },
                     { label: t.columnsView, value: headers.length, color: "sky", trend: "Awaiting Validation" },
-                    { label: t.syncLatency, value: "1.2s", color: "emerald", trend: "Optimization: Optimal" },
+                    { label: t.syncLatency, value: "1.2s", color: "emerald", trend: "Optimisation: Optimal" },
                   ].map((stat, i) => (
                     <motion.div 
                       key={i} 
@@ -4638,7 +4638,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           )}
                         >
                           <Sparkles className={cn("w-3.5 h-3.5 animate-pulse", isAiAnalyzing && "animate-spin")} />
-                          {isAiAnalyzing ? (lang === 'th' ? 'ระบบกำลังวิเคราะห์...' : 'Analyzing with AI...') : (lang === 'th' ? 'วิเคราะห์ด้วย AI' : 'Analyze with AI')}
+                          {isAiAnalyzing ? (lang === 'th' ? 'ระบบกำลังวิเคราะห์...' : 'Analysing with AI...') : (lang === 'th' ? 'วิเคราะห์ด้วย AI' : 'Analyse with AI')}
                         </button>
                       </div>
                     </div>
@@ -4778,7 +4778,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           <p className="text-[10px] mt-1.5 font-bold text-slate-400 leading-relaxed max-w-[400px]">
                             {lang === 'th' 
                               ? `คลิกปุ่ม "วิเคราะห์ด้วย AI" เพื่อสร้างรายงานจุดเด่น (Strengths) และคำแนะนำเชิงปฏิบัติ (Actionable Advice) รายบุคคล มีสถิติความคิดเห็นสะสม ${teacherCommentsForAI.length} ข้อความ`
-                              : `Click the "Analyze with AI" button to retrieve immediate professional coaching insights from Gemini. Active comments: ${teacherCommentsForAI.length}`}
+                              : `Click the "Analyse with AI" button to retrieve immediate professional coaching insights from Gemini. Active comments: ${teacherCommentsForAI.length}`}
                           </p>
                         </div>
                       )}
@@ -5977,7 +5977,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                               🥈 Knight
                             </p>
                             <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-405 dark:text-slate-500")}>
-                              {lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honorable evaluator protecting standards'}
+                              {lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honourable evaluator protecting standards'}
                             </p>
                           </div>
                         </div>

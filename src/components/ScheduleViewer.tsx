@@ -6668,7 +6668,7 @@ export default function ScheduleViewer({
           })()}
         </p>
         <span className="text-[10px] text-slate-500 font-mono mt-3">
-          {lang === 'th' ? 'พิมพ์เมื่อ: ' : 'Printed at: '} {new Date().toLocaleString(lang === 'th' ? 'th-TH' : 'en-US')}
+          {lang === 'th' ? 'พิมพ์เมื่อ: ' : 'Printed at: '} {new Date().toLocaleString(lang === 'th' ? 'th-TH' : 'en-GB')}
         </span>
       </div>
 

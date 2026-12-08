@@ -16,7 +16,21 @@ export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [lang, setLang] = useState<Language>('en');
+  // British (UK) English is the default; Thai is used only after the user switches, and the choice is remembered.
+  const [lang, setLangState] = useState<Language>(() => {
+    try {
+      return localStorage.getItem('workloop_lang') === 'th' ? 'th' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const setLang = (next: Language) => {
+    setLangState(next);
+    try { localStorage.setItem('workloop_lang', next); } catch { /* storage unavailable */ }
+  };
+  useEffect(() => {
+    document.documentElement.lang = lang === 'th' ? 'th' : 'en-GB';
+  }, [lang]);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [showSplash, setShowSplash] = useState(true);
 
