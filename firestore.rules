@@ -128,6 +128,57 @@ service cloud.firestore {
       allow delete: if isAdmin()
         || (isSchoolUser() && resource.data.get('createdBy', '') == request.auth.uid);
     }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidQuickEval(data) {
+      return data.keys().hasAll(['semesterId','date','period','teacherName','classroom','subject','evaluatorName','ratings','avgScore','comment','syncedToSheet','createdBy','createdAt'])
+        && data.keys().hasOnly(['semesterId','date','period','teacherName','classroom','subject','evaluatorName','ratings','avgScore','comment','evidenceUrl','syncedToSheet','createdBy','createdAt'])
+        && data.semesterId is string && data.semesterId.size() <= 10 && data.semesterId.matches('^[0-9]{4}-[1-9]$')
+        && data.date is string && data.date.size() <= 16 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.period is string && data.period.size() <= 16
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.classroom is string && data.classroom.size() <= 40
+        && data.subject is string && data.subject.size() <= 120
+        && data.evaluatorName is string && data.evaluatorName.size() >= 1 && data.evaluatorName.size() <= 120
+        && data.ratings is map && data.ratings.size() <= 30
+        && (data.avgScore is int || data.avgScore is float) && data.avgScore >= 0 && data.avgScore <= 5
+        && data.comment is string && data.comment.size() <= 2000
+        && (!('evidenceUrl' in data) || (data.evidenceUrl is string && data.evidenceUrl.size() <= 500 && (data.evidenceUrl == '' || data.evidenceUrl.matches('^https://[^ ]+$'))))
+        && data.syncedToSheet is bool
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+    function isValidSupervisionPlan(data) {
+      return data.keys().hasAll(['semesterId','teacherKey','teacherName','targetDate','day','period','timeSlot','classroom','room','subject','supervisorName','notes','status','createdBy','createdAt','updatedAt'])
+        && data.keys().hasOnly(['semesterId','teacherKey','teacherName','targetDate','day','period','timeSlot','classroom','room','subject','supervisorName','notes','status','createdBy','createdAt','updatedAt'])
+        && data.semesterId is string && data.semesterId.size() <= 10 && data.semesterId.matches('^[0-9]{4}-[1-9]$')
+        && data.teacherKey is string && data.teacherKey.size() >= 1 && data.teacherKey.size() <= 120
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.targetDate is string && data.targetDate.size() <= 16 && data.targetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.day is string && data.day.size() <= 32
+        && data.period is string && data.period.size() <= 16
+        && data.timeSlot is string && data.timeSlot.size() <= 40
+        && data.classroom is string && data.classroom.size() <= 40
+        && data.room is string && data.room.size() <= 60
+        && data.subject is string && data.subject.size() <= 120
+        && data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 120
+        && data.notes is string && data.notes.size() <= 500
+        && (data.status == 'planned' || data.status == 'completed' || data.status == 'cancelled')
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+    function isValidReportSignoff(data) {
+      return data.keys().hasAll(['semesterId','teacherKey','teacherName','status','reflection','actionPlan','signedByUid','signedByName','createdAt','updatedAt'])
+        && data.keys().hasOnly(['semesterId','teacherKey','teacherName','status','reflection','actionPlan','signedByUid','signedByName','createdAt','updatedAt'])
+        && data.semesterId is string && data.semesterId.size() <= 10 && data.semesterId.matches('^[0-9]{4}-[1-9]$')
+        && data.teacherKey is string && data.teacherKey.size() >= 1 && data.teacherKey.size() <= 120
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && (data.status == 'acknowledged' || data.status == 'action_planned')
+        && data.reflection is string && data.reflection.size() <= 2000
+        && data.actionPlan is string && data.actionPlan.size() <= 1000
+        && data.signedByUid is string && data.signedByUid.size() >= 1 && data.signedByUid.size() <= 128
+        && data.signedByName is string && data.signedByName.size() >= 1 && data.signedByName.size() <= 120;
+    }
+
     // Admin-only toolbox data: document library, substitution log, rooms/equipment, bookings
     match /doc_library/{docId} {
       allow read, create, update, delete: if isAdmin();
@@ -140,6 +191,64 @@ service cloud.firestore {
     }
     match /bookings/{bookingId} {
       allow read, create, update, delete: if isAdmin();
+    }
+    // Admin-only in-app quick classroom evaluations
+    match /quick_evaluations/{evalId} {
+      allow get: if isAdmin() && isValidId(evalId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(evalId)
+        && isValidQuickEval(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(evalId)
+        && isValidQuickEval(request.resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comment','evidenceUrl','syncedToSheet','ratings','avgScore']);
+      allow delete: if isAdmin() && isValidId(evalId);
+    }
+    // Admin-only supervision coverage planner slots
+    match /supervision_plans/{planId} {
+      allow get: if isAdmin() && isValidId(planId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(planId)
+        && isValidSupervisionPlan(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(planId)
+        && isValidSupervisionPlan(request.resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','notes','targetDate','supervisorName','updatedAt']);
+      allow delete: if isAdmin() && isValidId(planId);
+    }
+    // Report Center teacher feedback & sign-off (school users can view & submit/update their own; admin can manage all)
+    match /report_signoffs/{signoffId} {
+      allow get: if isSchoolUser() && isValidId(signoffId);
+      allow list: if isSchoolUser() && resource.data.semesterId is string;
+      allow create: if isSchoolUser()
+        && isValidId(signoffId)
+        && isValidReportSignoff(request.resource.data)
+        && request.resource.data.signedByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isSchoolUser()
+        && isValidId(signoffId)
+        && isValidReportSignoff(request.resource.data)
+        && (isOwner(resource.data.signedByUid) || isAdmin())
+        && request.resource.data.signedByUid == resource.data.signedByUid
+        && request.resource.data.semesterId == resource.data.semesterId
+        && request.resource.data.teacherKey == resource.data.teacherKey
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reflection','actionPlan','signedByName','teacherName','updatedAt']);
+      allow delete: if isAdmin() && isValidId(signoffId);
     }
     // sheets_cache: no client access at all (covered by the default deny above)
   }

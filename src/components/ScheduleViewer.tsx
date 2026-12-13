@@ -31,6 +31,13 @@ import * as XLSX from 'xlsx';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { requestExport, captureElementToCanvas, canvasToPngBlob, objectsToXlsxBlob, objectsToRows, renderTimetableToCanvas, canvasToPdfBlob, reportExportError } from '../lib/exporter';
+import {
+  buildStyledTimetableElement,
+  toEnglishClass,
+  toEnglishDay,
+  toEnglishRoom,
+  toEnglishTeacherLabel,
+} from './TimetableExportTemplates';
 
 interface ScheduleViewerProps {
   scheduleData: SpreadsheetData | null;
@@ -447,37 +454,47 @@ export default function ScheduleViewer({
 
   const isTabletOrMobile = screenWidth < 1024;
 
+  const getTimetableExportMeta = () => {
+    const parts = (semesterId || '2569-1').split('-');
+    const semLabel = parts.length === 2 ? `Semester ${parts[1]}/${parts[0]}` : '';
+    const filters: string[] = [];
+    if (selectedTeacher !== 'All') filters.push(toEnglishTeacherLabel(selectedTeacher));
+    if (selectedClass !== 'All') filters.push(toEnglishClass(selectedClass));
+    if (selectedRoom !== 'All') filters.push(toEnglishRoom(selectedRoom));
+    if (selectedDay !== 'All') filters.push(toEnglishDay(selectedDay));
+    const title = `Timetable ${semLabel}`.trim();
+    const subtitle = filters.length > 0 ? filters.join('  ·  ') : 'All Teachers · All Rooms';
+    const exportItems = (filteredScheduleItems || []).map((i) => ({
+      day: i.day,
+      period: i.period,
+      timeRange: i.timeRange,
+      subject: i.subject,
+      subjectCode: i.subjectCode,
+      teacher: i.teacher,
+      room: i.room,
+      classLevel: i.classLevel
+    }));
+    return { title, subtitle, exportItems };
+  };
+
   const buildTimetableExport = async () => {
-    const items = filteredScheduleItems;
-    if (!items || items.length === 0) {
+    const { title, subtitle, exportItems } = getTimetableExportMeta();
+    if (!exportItems || exportItems.length === 0) {
       throw new Error(lang === 'th' ? 'ไม่มีข้อมูลตารางสอนที่จะส่งออก (ลองล้างตัวกรอง)' : 'No timetable data to export (try clearing the filters)');
     }
-    const parts = (semesterId || '2569-1').split('-');
-    const semLabel = parts.length === 2
-      ? (lang === 'th' ? 'ภาคเรียนที่ ' + parts[1] + '/' + parts[0] : 'Semester ' + parts[1] + '/' + parts[0])
-      : '';
-    const filters: string[] = [];
-    if (selectedTeacher !== 'All') filters.push(selectedTeacher);
-    if (selectedClass !== 'All') filters.push(selectedClass);
-    if (selectedRoom !== 'All') filters.push((lang === 'th' ? 'ห้อง ' : 'Room ') + selectedRoom);
-    if (selectedDay !== 'All') filters.push(selectedDay);
-    return renderTimetableToCanvas(
-      items.map((i) => ({
-        day: i.day,
-        period: i.period,
-        timeRange: i.timeRange,
-        subject: i.subject,
-        subjectCode: i.subjectCode,
-        teacher: i.teacher,
-        room: i.room,
-        classLevel: i.classLevel
-      })),
-      {
-        title: (lang === 'th' ? 'ตารางสอน ' : 'Timetable ') + semLabel,
-        subtitle: filters.length > 0 ? filters.join('  |  ') : (lang === 'th' ? 'ทุกครู / ทุกห้อง' : 'All teachers / all rooms'),
-        lang
-      }
-    );
+    const customRoot = buildStyledTimetableElement(exportItems, {
+      title,
+      subtitle,
+      lang: 'en',
+      template: 'pastel-days',
+    });
+    return renderTimetableToCanvas(exportItems, {
+      title,
+      subtitle,
+      lang: 'en',
+      customRoot,
+      backgroundColor: '#ffffff',
+    });
   };
 
   const exportAsImage = async () => {
@@ -6248,16 +6265,29 @@ export default function ScheduleViewer({
       </div>
 
       {/* Title Header Block */}
-      <div className="flex flex-col md:flex-row items-center justify-between gap-6 print:hidden">
-        <div className="flex items-center gap-4">
-          <div className={cn("w-11 h-11 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-indigo-500/15 text-indigo-300" : "bg-indigo-50 text-indigo-500")}>
-            <Calendar className="w-5 h-5" />
+      <div className={cn(
+        "flex justify-between gap-2.5 sm:gap-4 md:gap-6 print:hidden",
+        isTabletOrMobile && isToolbarExpanded
+          ? "flex-col items-stretch md:flex-row md:items-center"
+          : "flex-row items-center"
+      )}>
+        <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
+          <div className={cn("w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-indigo-500/15 text-indigo-300" : "bg-indigo-50 text-indigo-500")}>
+            <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-          <div>
-            <h3 className={cn("text-xl font-black transition-colors flex items-center gap-2", theme === 'dark' ? "text-slate-100" : "text-slate-800")}>
-              {lang === 'th' ? 'ตารางสอน' : 'Schedule'}
-            </h3>
-            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mt-0.5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className={cn("text-base sm:text-xl font-black leading-tight transition-colors truncate", theme === 'dark' ? "text-slate-100" : "text-slate-800")}>
+                {lang === 'th' ? 'ตารางสอน' : 'Schedule'}
+              </h3>
+              {!scheduleData && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[9px] font-black uppercase tracking-wider border border-orange-200 dark:bg-orange-950/20 dark:text-orange-300 dark:border-orange-900/30 shrink-0">
+                  <AlertCircle className="w-3 h-3" />
+                  <span>{lang === 'th' ? 'ตารางตัวอย่าง' : 'Using Demo View'}</span>
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] sm:text-xs font-bold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
               {lang === 'th' 
                 ? 'ตารางสอนรายบุคคล' 
                 : 'Individual Schedule'
@@ -6266,27 +6296,25 @@ export default function ScheduleViewer({
           </div>
         </div>
 
-        {/* Sync Status Banner */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          {!scheduleData && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-black uppercase tracking-widest border border-orange-200 dark:bg-orange-950/20 dark:text-orange-300 dark:border-orange-900/30">
-              <AlertCircle className="w-3.5 h-3.5" />
-              <span>{lang === 'th' ? 'ตารางตัวอย่าง' : 'Using Demo View'}</span>
-            </div>
-          )}
-
+        {/* Action Toolbar — pinned top-right on mobile, expands neatly when toggled */}
+        <div className={cn(
+          "flex items-center shrink-0",
+          isTabletOrMobile && isToolbarExpanded
+            ? "flex-wrap gap-1.5 sm:gap-2 justify-start md:justify-end"
+            : "flex-nowrap gap-1 sm:gap-2 justify-end"
+        )}>
           {isTabletOrMobile && (
             <button
               onClick={() => setIsToolbarExpanded(!isToolbarExpanded)}
               className={cn(
-                "w-10 h-10 rounded-full transition-all flex items-center justify-center cursor-pointer active:scale-95 shadow-md border",
+                "w-8 h-8 sm:w-10 sm:h-10 rounded-full transition-all flex items-center justify-center cursor-pointer active:scale-95 shadow-sm border shrink-0",
                 theme === 'dark'
                   ? "bg-purple-950/50 text-purple-300 border-purple-800/40 hover:bg-purple-900/45"
                   : "bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100"
               )}
               title={lang === 'th' ? (isToolbarExpanded ? 'ย่อแถบเครื่องมือ' : 'ขยายแถบเครื่องมือ') : (isToolbarExpanded ? 'Collapse toolbar' : 'Expand toolbar')}
             >
-              {isToolbarExpanded ? <ChevronLeft className="w-4 h-4 text-purple-400 animate-pulse" /> : <ChevronRight className="w-4 h-4 text-purple-500 animate-pulse" />}
+              {isToolbarExpanded ? <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-400" /> : <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-500" />}
             </button>
           )}
 
@@ -6294,17 +6322,17 @@ export default function ScheduleViewer({
             onClick={onRefresh}
             disabled={loading}
             className={cn(
-              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-xs font-black",
+              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-[11px] sm:text-xs font-black shrink-0",
               (!isTabletOrMobile || isToolbarExpanded) 
-                ? "p-2.5 px-3.5 rounded-[1.2rem] gap-2" 
-                : "w-10 h-10 p-0 rounded-full justify-center",
+                ? "py-2 px-3 sm:p-2.5 sm:px-3.5 rounded-xl sm:rounded-[1.2rem] gap-1.5 sm:gap-2" 
+                : "w-8 h-8 sm:w-10 sm:h-10 p-0 rounded-full justify-center",
               theme === 'dark' 
                 ? "bg-slate-800 text-slate-300 hover:text-white border-slate-700" 
                 : "bg-white text-slate-700 hover:text-slate-950 border-slate-200"
             )}
             title={lang === 'th' ? 'ดึงข้อมูลสด' : 'Refresh Live'}
           >
-            <RefreshCw className={cn("w-4 h-4 shrink-0", loading && "animate-spin")} />
+            <RefreshCw className={cn("w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0", loading && "animate-spin")} />
             {(!isTabletOrMobile || isToolbarExpanded) && (
               <span className="whitespace-nowrap transition-all duration-350">{lang === 'th' ? 'ดึงข้อมูลสด' : 'Refresh Live'}</span>
             )}
@@ -6313,36 +6341,36 @@ export default function ScheduleViewer({
           <button 
             onClick={() => window.print()}
             className={cn(
-              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-xs font-black",
+              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-[11px] sm:text-xs font-black shrink-0",
               (!isTabletOrMobile || isToolbarExpanded) 
-                ? "p-2.5 px-3.5 rounded-[1.2rem] gap-2" 
-                : "w-10 h-10 p-0 rounded-full justify-center",
+                ? "py-2 px-3 sm:p-2.5 sm:px-3.5 rounded-xl sm:rounded-[1.2rem] gap-1.5 sm:gap-2" 
+                : "w-8 h-8 sm:w-10 sm:h-10 p-0 rounded-full justify-center",
               theme === 'dark' ? "bg-slate-800 text-slate-300 hover:text-white border-slate-700" : "bg-white text-slate-700 hover:text-slate-950 border-slate-200"
             )}
             title={lang === 'th' ? 'พิมพ์ตารางสอน' : 'Print Schedule'}
           >
-            <Printer className="w-4 h-4 shrink-0" />
+            <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             {(!isTabletOrMobile || isToolbarExpanded) && (
               <span className="whitespace-nowrap transition-all duration-350">{lang === 'th' ? 'พิมพ์ตาราง' : 'Print'}</span>
             )}
           </button>
 
           <button 
-            onClick={exportAsImage}
+            onClick={() => exportAsImage()}
             disabled={isExportingImg}
             className={cn(
-              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-xs font-black disabled:opacity-50 disabled:pointer-events-none1",
+              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-[11px] sm:text-xs font-black disabled:opacity-50 disabled:pointer-events-none shrink-0",
               (!isTabletOrMobile || isToolbarExpanded) 
-                ? "p-2.5 px-3.5 rounded-[1.2rem] gap-2" 
-                : "w-10 h-10 p-0 rounded-full justify-center",
+                ? "py-2 px-3 sm:p-2.5 sm:px-3.5 rounded-xl sm:rounded-[1.2rem] gap-1.5 sm:gap-2" 
+                : "w-8 h-8 sm:w-10 sm:h-10 p-0 rounded-full justify-center",
               theme === 'dark' ? "bg-slate-800 text-slate-300 hover:text-white border-slate-700" : "bg-white text-slate-700 hover:text-slate-950 border-slate-200"
             )}
             title={lang === 'th' ? 'บันทึกตารางสอนเป็นรูปภาพ' : 'Save Schedule as Image'}
           >
             {isExportingImg ? (
-              <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+              <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin shrink-0" />
             ) : (
-              <Image className="w-4 h-4 text-pink-500 shrink-0" />
+              <Image className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-pink-500 shrink-0" />
             )}
             {(!isTabletOrMobile || isToolbarExpanded) && (
               <span className="whitespace-nowrap transition-all duration-350">
@@ -6352,21 +6380,21 @@ export default function ScheduleViewer({
           </button>
 
           <button 
-            onClick={exportAsPDF}
+            onClick={() => exportAsPDF()}
             disabled={isExportingPdf}
             className={cn(
-              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-xs font-black disabled:opacity-50 disabled:pointer-events-none",
+              "transition-all flex items-center select-none cursor-pointer active:scale-95 border shadow-sm text-[11px] sm:text-xs font-black disabled:opacity-50 disabled:pointer-events-none shrink-0",
               (!isTabletOrMobile || isToolbarExpanded) 
-                ? "p-2.5 px-3.5 rounded-[1.2rem] gap-2" 
-                : "w-10 h-10 p-0 rounded-full justify-center",
+                ? "py-2 px-3 sm:p-2.5 sm:px-3.5 rounded-xl sm:rounded-[1.2rem] gap-1.5 sm:gap-2" 
+                : "w-8 h-8 sm:w-10 sm:h-10 p-0 rounded-full justify-center",
               theme === 'dark' ? "bg-slate-800 text-slate-300 hover:text-white border-slate-700" : "bg-white text-slate-700 hover:text-slate-950 border-slate-200"
             )}
             title={lang === 'th' ? 'บันทึกตารางสอนเป็น PDF' : 'Save Schedule as PDF'}
           >
             {isExportingPdf ? (
-              <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+              <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin shrink-0" />
             ) : (
-              <FileText className="w-4 h-4 text-indigo-500 shrink-0" />
+              <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-500 shrink-0" />
             )}
             {(!isTabletOrMobile || isToolbarExpanded) && (
               <span className="whitespace-nowrap transition-all duration-350">

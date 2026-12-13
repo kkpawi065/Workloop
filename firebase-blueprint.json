@@ -77,6 +77,70 @@
         "updatedBy": { "type": "string", "description": "Firebase UID of admin who saved the semester" }
       },
       "required": ["year", "term", "teacherSheetId", "studentSheetId", "scheduleSheetId", "updatedAt", "updatedBy"]
+    },
+    "quick_evaluation": {
+      "title": "Quick Evaluation",
+      "description": "In-app classroom evaluation submitted by an admin supervisor.",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "date": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "period": { "type": "string", "maxLength": 16 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classroom": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "evaluatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ratings": { "type": "object", "description": "Map of evaluation criterion name to rating level string" },
+        "avgScore": { "type": "number", "description": "Average score on 1..5 scale" },
+        "comment": { "type": "string", "maxLength": 2000 },
+        "evidenceUrl": { "type": "string", "maxLength": 500 },
+        "syncedToSheet": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "date", "period", "teacherName", "classroom", "subject", "evaluatorName", "ratings", "avgScore", "comment", "syncedToSheet", "createdBy", "createdAt"]
+    },
+    "supervision_plan": {
+      "title": "Supervision Plan",
+      "description": "Planned classroom observation slot linked to a foreign teacher's schedule (admin only).",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "teacherKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetDate": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "day": { "type": "string", "maxLength": 32 },
+        "period": { "type": "string", "maxLength": 16 },
+        "timeSlot": { "type": "string", "maxLength": 40 },
+        "classroom": { "type": "string", "maxLength": 40 },
+        "room": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "supervisorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["planned", "completed", "cancelled"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "teacherKey", "teacherName", "targetDate", "day", "period", "timeSlot", "classroom", "room", "subject", "supervisorName", "notes", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "report_signoff": {
+      "title": "Report Sign-off & Reflection",
+      "description": "Teacher acknowledgement, reflection, and improvement plan recorded in Report Center.",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "teacherKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["acknowledged", "action_planned"] },
+        "reflection": { "type": "string", "maxLength": 2000 },
+        "actionPlan": { "type": "string", "maxLength": 1000 },
+        "signedByUid": { "type": "string", "maxLength": 128 },
+        "signedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "teacherKey", "teacherName", "status", "reflection", "actionPlan", "signedByUid", "signedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -99,6 +163,18 @@
     "semesters/{semesterId}": {
       "schema": "semester",
       "description": "Registry of school semesters, managed by admins."
+    },
+    "quick_evaluations/{evalId}": {
+      "schema": "quick_evaluation",
+      "description": "Admin-only in-app classroom evaluation records."
+    },
+    "supervision_plans/{planId}": {
+      "schema": "supervision_plan",
+      "description": "Admin-only planned classroom supervision slots."
+    },
+    "report_signoffs/{signoffId}": {
+      "schema": "report_signoff",
+      "description": "Teacher feedback, reflection, and report sign-off records in Report Center."
     }
   }
 }

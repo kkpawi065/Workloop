@@ -1,11 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FileText, Download, Info } from 'lucide-react';
+import { FileText, Download, Info, CheckCircle2, ClipboardCheck } from 'lucide-react';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { MiniDatePicker } from './FloatingBubbles';
 import { requestExport, reportExportError, elementsToPdfBlob, mk } from '../lib/exporter';
-import { getAuthHeaders } from '../lib/firebase';
+import { db, getAuthHeaders, handleFirestoreError, OperationType } from '../lib/firebase';
 import { fetchSpreadsheetData } from '../services/sheetsService';
 import type { Semester } from '../constants/semesters';
 import { semesterLabel as semesterLabelOf } from '../constants/semesters';
+import TeacherProgressSignoffModal, { type ReportSignoffRecord, makeSignoffDocId } from './TeacherProgressSignoffModal';
+import {
+  buildStyledReportElement,
+  CLASSIC_TEMPLATE_META,
+  loadSavedReportTemplate,
+  REPORT_TEMPLATES,
+  ReportTemplatePreviewModal,
+  saveReportTemplate,
+  sortAndFormatClasses,
+  type ReportTemplateId,
+} from './ReportPdfTemplates';
 
 /* ---------------------------------------------------------------------------------------------
  * Per-teacher performance report (PDF, one A4 page per foreign teacher).
@@ -229,7 +241,7 @@ export function buildReports(args: {
     const prev = r.schedule || { periods: 0, classes: [], subjects: [] };
     r.schedule = {
       periods: prev.periods + v.info.periods,
-      classes: Array.from(new Set([...prev.classes, ...v.info.classes])),
+      classes: sortAndFormatClasses(Array.from(new Set([...prev.classes, ...v.info.classes])), true),
       subjects: Array.from(new Set([...prev.subjects, ...v.info.subjects])),
     };
   });
@@ -249,8 +261,25 @@ const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' 
 
 export function buildReportElement(
   r: TeacherReport,
-  o: { lang: string; semesterLabel: string; issued: string; includeComments: boolean }
+  o: { lang: string; semesterLabel: string; issued: string; includeComments: boolean; template?: ReportTemplateId }
 ): HTMLElement {
+  const tpl = o.template || 'lavender-exec';
+  if (tpl !== 'classic') {
+    const styled = buildStyledReportElement(r, {
+      template: tpl,
+      lang: o.lang,
+      semesterLabel: o.semesterLabel,
+      issued: o.issued,
+      includeComments: o.includeComments,
+      lowTeacherN: LOW_TEACHER_N,
+      lowStudentN: LOW_STUDENT_N,
+      ratingLevel,
+      ratingLabel,
+      critName,
+      scale: SCALE,
+    });
+    if (styled) return styled;
+  }
   const th = o.lang === 'th';
   const T = (a: string, b: string) => (th ? a : b);
   const tLow = r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N;
@@ -323,7 +352,7 @@ export function buildReportElement(
     const sec = mk('div', 'margin-bottom:12px;font-size:12px;line-height:1.5;color:#334155;', undefined, page);
     mk('div', 'font-size:14px;font-weight:800;color:#1e293b;margin-bottom:2px;', T('วิชาและห้องที่สอน', 'Subjects and classes'), sec);
     if (r.schedule.subjects.length) mk('div', '', T('วิชา: ', 'Subjects: ') + cut(r.schedule.subjects.join(', '), 160), sec);
-    if (r.schedule.classes.length) mk('div', '', T('ชั้นเรียน: ', 'Classes: ') + cut(r.schedule.classes.join(', '), 160), sec);
+    if (r.schedule.classes.length) mk('div', '', T('ชั้นเรียน: ', 'Classes: ') + cut(sortAndFormatClasses(r.schedule.classes, th).join(', '), 220), sec);
   }
 
   // comments
@@ -376,15 +405,24 @@ interface ReportPanelProps {
   currentSemesterId?: string;
   semesters?: Semester[];
   accessToken?: string | null;
+  user?: any;
 }
 
-function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme, semesterLabel: baseSemesterLabel, normalizeDate, semesters, accessToken, currentSemesterId }: ReportPanelProps) {
+function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme, semesterLabel: baseSemesterLabel, normalizeDate, semesters, accessToken, currentSemesterId, user }: ReportPanelProps) {
   const th = lang === 'th';
   const dark = theme === 'dark';
   const [busy, setBusy] = useState<string | null>(null);
   const [includeComments, setIncludeComments] = useState(true);
+  const [reportTemplate, setReportTemplate] = useState<ReportTemplateId>(() => loadSavedReportTemplate());
+  const [showTemplateGallery, setShowTemplateGallery] = useState(false);
+  const [activeProfile, setActiveProfile] = useState<{ key: string; tab: 'progress' | 'signoff' } | null>(null);
+  const [signoffs, setSignoffs] = useState<Record<string, ReportSignoffRecord>>({});
   // language of the PDF itself (independent of the app's language): Thai only or English only
   const [reportLang, setReportLang] = useState<'th' | 'en'>(lang === 'en' ? 'en' : 'th');
+  const handleSelectTemplate = (id: ReportTemplateId) => {
+    setReportTemplate(id);
+    saveReportTemplate(id);
+  };
   // follow the language the user sets in the app
   useEffect(() => {
     setReportLang(lang === 'en' ? 'en' : 'th');
@@ -521,7 +559,55 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fT, fS, fSch]);
 
-  const make = async (list: TeacherReport[], filename: string, id: string) => {
+  const activeSignoffSemId = useMemo(() => {
+    if (semSel && /^[0-9]{4}-[1-9]$/.test(semSel)) return semSel;
+    if (currentSemesterId && /^[0-9]{4}-[1-9]$/.test(currentSemesterId)) return currentSemesterId;
+    return '2569-1';
+  }, [semSel, currentSemesterId]);
+
+  useEffect(() => {
+    if (!user?.uid) {
+      setSignoffs({});
+      return;
+    }
+    const q = query(
+      collection(db, 'report_signoffs'),
+      where('semesterId', '==', activeSignoffSemId),
+      limit(100)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const map: Record<string, ReportSignoffRecord> = {};
+        snap.forEach((d) => {
+          const rec = { id: d.id, ...(d.data() as Omit<ReportSignoffRecord, 'id'>) };
+          map[d.id] = rec;
+          if (rec.teacherKey) map[rec.teacherKey] = rec;
+        });
+        setSignoffs(map);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'report_signoffs');
+      }
+    );
+    return () => unsub();
+  }, [user?.uid, activeSignoffSemId]);
+
+  const getSignoff = (r: TeacherReport) =>
+    signoffs[makeSignoffDocId(activeSignoffSemId, r.key)] || signoffs[r.key];
+
+  const acknowledgedCount = useMemo(
+    () => reports.filter((r) => !!getSignoff(r)).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reports, signoffs, activeSignoffSemId]
+  );
+
+  const selectedProfileReport = useMemo(
+    () => (activeProfile ? reports.find((r) => r.key === activeProfile.key) || baseReports.find((r) => r.key === activeProfile.key) || null : null),
+    [activeProfile, reports, baseReports]
+  );
+
+  const make = async (list: TeacherReport[], filename: string, id: string, templateOverride?: ReportTemplateId) => {
     if (busy || list.length === 0) return;
     setBusy(id);
     try {
@@ -536,7 +622,8 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
           translateFailed = true; // fall back to the original comments
         }
       }
-      const roots = source.map((r) => buildReportElement(r, { lang: reportLang, semesterLabel, issued, includeComments }));
+      const chosenTemplate = templateOverride ?? reportTemplate;
+      const roots = source.map((r) => buildReportElement(r, { lang: reportLang, semesterLabel, issued, includeComments, template: chosenTemplate }));
       const { blob, preview } = await elementsToPdfBlob(roots, { orientation: 'portrait' });
       let previewBlob: Blob | undefined;
       try {
@@ -662,7 +749,7 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
             type="button"
             disabled={!!busy || reports.length === 0}
             onClick={() => make(reports, 'Foreign_Teacher_Reports_' + semesterLabel.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', 'all')}
-            className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl text-xs font-black bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 flex items-center justify-center gap-1.5"
+            className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl text-xs font-black bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             {busy === 'all' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'ขอรายงานทุกคน (PDF ไฟล์เดียว)' : 'Request all reports (one PDF)'}
@@ -670,6 +757,28 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
         </div>
 
         <FilterCard th={th} dark={dark} card={card} sub={sub} semOptions={semOptions} semSel={semSel || (currentSemesterId || '')} onSem={setSemSel} semLoading={extraState} period={period} onPeriod={setPeriod} cFrom={cFrom} cTo={cTo} onFrom={setCFrom} onTo={setCTo} level={level} onLevel={setLevel} teacher={teacherSel} onTeacher={setTeacherSel} teachers={baseReports.map((r) => ({ key: r.key, name: r.name }))} nT={nT} nS={nS} shown={reports.length} onReset={resetFilters} active={period !== 'all' || level !== 'all' || teacherSel !== 'all'}>
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="text-[10px] font-black uppercase tracking-wider leading-none text-inherit opacity-60">{th ? 'รูปแบบรายงาน PDF' : 'PDF layout style'}</span>
+            <button
+              type="button"
+              onClick={() => setShowTemplateGallery(true)}
+              className={'flex items-center justify-between gap-2 h-9 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ' + (dark ? 'border-slate-700 bg-slate-900 text-slate-200 hover:border-purple-500' : 'border-purple-100 bg-white text-slate-700 hover:border-purple-300')}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
+                  {([...REPORT_TEMPLATES, CLASSIC_TEMPLATE_META].find((t) => t.id === reportTemplate) || REPORT_TEMPLATES[0]).swatches.map((hex) => (
+                    <span key={hex} className="w-2.5 h-2.5 rounded-full border border-black/10" style={{ backgroundColor: hex }} />
+                  ))}
+                </span>
+                <span className="truncate">
+                  {th
+                    ? ([...REPORT_TEMPLATES, CLASSIC_TEMPLATE_META].find((t) => t.id === reportTemplate) || REPORT_TEMPLATES[0]).nameTh
+                    : ([...REPORT_TEMPLATES, CLASSIC_TEMPLATE_META].find((t) => t.id === reportTemplate) || REPORT_TEMPLATES[0]).nameEn}
+                </span>
+              </span>
+              <span className={'text-[10px] font-black shrink-0 ' + (dark ? 'text-purple-300' : 'text-purple-600')}>{th ? 'เปลี่ยน' : 'Change'}</span>
+            </button>
+          </div>
           <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[10px] font-black uppercase tracking-wider leading-none text-inherit opacity-60">{th ? 'ภาษารายงาน' : 'Report language'}</span>
             <div className={'flex w-full items-center p-1 rounded-xl gap-0.5 h-9 ' + (dark ? 'bg-slate-800' : 'bg-purple-50')} role="group" aria-label={th ? 'ภาษาของรายงาน' : 'Report language'}>
@@ -708,45 +817,143 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
       )}
 
       <div className={'rounded-[2rem] border overflow-hidden ' + card}>
+        {reports.length > 0 && (
+          <div className={'px-4 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ' + (dark ? 'border-slate-800 bg-slate-900/60' : 'border-purple-100 bg-purple-50/30')}>
+            <div className="flex items-center gap-2 text-xs font-black">
+              <ClipboardCheck className="w-4 h-4 text-teal-500" />
+              <span>{th ? 'สรุปรายบุคคล · โปรไฟล์พัฒนาการ & การรับทราบผล' : 'Individual Profiles · Progress & Sign-off'}</span>
+            </div>
+            <span className={'px-2.5 py-1 rounded-full text-[11px] font-black border inline-flex items-center gap-1.5 ' + (dark ? 'bg-teal-950/40 border-teal-800/60 text-teal-300' : 'bg-teal-50 border-teal-200 text-teal-700')}>
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {th ? `รับทราบผลแล้ว ${acknowledgedCount} / ${reports.length} คน` : `Signed off ${acknowledgedCount} / ${reports.length}`}
+            </span>
+          </div>
+        )}
         {reports.length === 0 ? (
           <p className={'p-6 text-xs font-semibold ' + sub}>{th ? 'ยังไม่มีข้อมูลครูต่างชาติของภาคเรียนนี้' : 'No foreign teacher data for this semester yet.'}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs table-fixed min-w-[600px]">
-              <colgroup><col className="w-[28%]" /><col /><col /><col className="w-[12%]" /><col className="w-[16%]" /></colgroup>
+            <table className="w-full text-xs table-fixed min-w-[740px]">
+              <colgroup><col className="w-[22%]" /><col className="w-[18%]" /><col className="w-[18%]" /><col className="w-[10%]" /><col className="w-[14%]" /><col className="w-[18%]" /></colgroup>
               <thead>
                 <tr className={dark ? 'bg-slate-800 text-slate-300' : 'bg-purple-50 text-purple-900'}>
                   <th className="text-left font-black px-4 py-2.5">{th ? 'ครูต่างชาติ' : 'Foreign teacher'}</th>
                   <th className="text-left font-black px-3 py-2.5">{th ? 'สังเกตการสอน' : 'Observation'}</th>
                   <th className="text-left font-black px-3 py-2.5">{th ? 'ผู้เรียน' : 'Students'}</th>
                   <th className="text-left font-black px-3 py-2.5">{th ? 'คาบ/สัปดาห์' : 'Periods/wk'}</th>
-                  <th className="px-3 py-2.5" />
+                  <th className="text-left font-black px-3 py-2.5">{th ? 'การรับทราบผล' : 'Sign-off'}</th>
+                  <th className="px-3 py-2.5 text-right font-black">{th ? 'จัดการ' : 'Actions'}</th>
                 </tr>
               </thead>
               <tbody>
-                {reports.map((r) => (
-                  <tr key={r.key} className={'border-t transition-colors ' + (dark ? 'border-slate-800 hover:bg-slate-800/40' : 'border-slate-100 hover:bg-purple-50/50')}>
-                    <td className="px-4 py-2.5 font-black">{r.name}</td>
-                    <td className="px-3 py-2.5">{cell(r.teacher.overall, r.teacher.n, r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N)}</td>
-                    <td className="px-3 py-2.5">{cell(r.student.overall, r.student.n, r.student.n > 0 && r.student.n < LOW_STUDENT_N)}</td>
-                    <td className="px-3 py-2.5">{r.schedule ? <span className={'inline-flex rounded-full px-2.5 py-0.5 text-xs font-black ' + (dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700')}>{r.schedule.periods}</span> : <NoData th={th} dark={dark} />}</td>
-                    <td className="px-3 py-2.5 text-right">
-                      <button
-                        type="button"
-                        disabled={!!busy}
-                        onClick={() => make([r], 'Report_' + r.name.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', r.key)}
-                        className="px-3 py-1.5 rounded-xl text-[11px] font-black border border-purple-300 text-purple-700 hover:bg-purple-50 disabled:opacity-50 whitespace-nowrap"
-                      >
-                        {busy === r.key ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'ขอรายงาน' : 'Request report'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {reports.map((r) => {
+                  const sRec = getSignoff(r);
+                  return (
+                    <tr key={r.key} className={'border-t transition-colors ' + (dark ? 'border-slate-800 hover:bg-slate-800/40' : 'border-slate-100 hover:bg-purple-50/50')}>
+                      <td className="px-4 py-2.5 font-black">
+                        <button
+                          type="button"
+                          onClick={() => setActiveProfile({ key: r.key, tab: 'progress' })}
+                          className="text-left hover:text-purple-600 dark:hover:text-purple-300 transition-colors cursor-pointer underline-offset-2 hover:underline"
+                        >
+                          {r.name}
+                        </button>
+                      </td>
+                      <td className="px-3 py-2.5">{cell(r.teacher.overall, r.teacher.n, r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N)}</td>
+                      <td className="px-3 py-2.5">{cell(r.student.overall, r.student.n, r.student.n > 0 && r.student.n < LOW_STUDENT_N)}</td>
+                      <td className="px-3 py-2.5">{r.schedule ? <span className={'inline-flex rounded-full px-2.5 py-0.5 text-xs font-black ' + (dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700')}>{r.schedule.periods}</span> : <NoData th={th} dark={dark} />}</td>
+                      <td className="px-3 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveProfile({ key: r.key, tab: 'signoff' })}
+                          className={
+                            'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black border cursor-pointer transition-colors whitespace-nowrap ' +
+                            (sRec
+                              ? sRec.status === 'action_planned'
+                                ? dark ? 'bg-indigo-950/60 border-indigo-700/60 text-indigo-300 hover:bg-indigo-900/60' : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
+                                : dark ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60' : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                              : dark ? 'bg-slate-800 border-slate-700 text-slate-300 hover:border-teal-500' : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-teal-400 hover:text-teal-700')
+                          }
+                        >
+                          {sRec ? <CheckCircle2 className="w-3 h-3 shrink-0" /> : <ClipboardCheck className="w-3 h-3 shrink-0" />}
+                          <span>
+                            {sRec
+                              ? sRec.status === 'action_planned'
+                                ? th ? 'ส่งแผนแล้ว' : 'Plan Sent'
+                                : th ? 'รับทราบแล้ว' : 'Signed Off'
+                              : th ? 'รับทราบผล' : 'Sign Off'}
+                          </span>
+                        </button>
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setActiveProfile({ key: r.key, tab: 'progress' })}
+                            className={'px-2.5 py-1.5 rounded-xl text-[11px] font-black border whitespace-nowrap cursor-pointer ' + (dark ? 'border-teal-700/60 text-teal-300 hover:bg-teal-950/40' : 'border-teal-300 text-teal-700 hover:bg-teal-50')}
+                            title={th ? 'ดูโปรไฟล์และกราฟพัฒนาการ' : 'View progress profile'}
+                          >
+                            {th ? 'โปรไฟล์' : 'Profile'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            onClick={() => make([r], 'Report_' + r.name.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', r.key)}
+                            className={'px-2.5 py-1.5 rounded-xl text-[11px] font-black border disabled:opacity-50 whitespace-nowrap cursor-pointer ' + (dark ? 'border-purple-700/60 text-purple-300 hover:bg-purple-950/40' : 'border-purple-300 text-purple-700 hover:bg-purple-50')}
+                          >
+                            {busy === r.key ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'PDF' : 'PDF'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {selectedProfileReport && activeProfile && (
+        <TeacherProgressSignoffModal
+          report={selectedProfileReport}
+          initialTab={activeProfile.tab}
+          teacherValues={fT}
+          studentValues={fS}
+          normalizeDate={normalizeDate}
+          semesterId={activeSignoffSemId}
+          semesterLabel={semesterLabel}
+          signoff={getSignoff(selectedProfileReport)}
+          user={user}
+          dark={dark}
+          lang={lang}
+          busy={busy}
+          onRequestPdf={() => make([selectedProfileReport], 'Report_' + selectedProfileReport.name.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', selectedProfileReport.key)}
+          onClose={() => setActiveProfile(null)}
+        />
+      )}
+
+      {showTemplateGallery && (
+        <ReportTemplatePreviewModal
+          selectedTemplate={reportTemplate}
+          onSelectTemplate={handleSelectTemplate}
+          reports={reports}
+          reportLang={reportLang}
+          onChangeReportLang={setReportLang}
+          includeComments={includeComments}
+          semesterLabel={semesterLabel}
+          buildPageElement={(r, tpl, l, issued) =>
+            buildReportElement(r, { lang: l, semesterLabel, issued, includeComments, template: tpl })
+          }
+          onExportSample={(r, tpl) => {
+            setShowTemplateGallery(false);
+            make([r], 'Report_' + r.name.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', r.key, tpl);
+          }}
+          lang={lang}
+          dark={dark}
+          onClose={() => setShowTemplateGallery(false)}
+        />
+      )}
     </div>
   );
 }
@@ -1566,22 +1773,20 @@ function FilterCard(p: {
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
         {p.children}
-        {p.period === 'custom' ? (
-          <div className="flex flex-col gap-1 min-w-0">
-            <span className={lab}>{th ? 'กำหนดช่วงวันที่' : 'Custom dates'}</span>
-            <div className="flex items-center gap-1.5">
-              <MiniDatePicker dark={dark} lang={th ? 'th' : 'en'} className={field} value={p.cFrom} onChange={(v) => p.onFrom(v)} ariaLabel={th ? 'ตั้งแต่วันที่' : 'From'} />
-              <span className={'text-xs font-bold ' + p.sub}>–</span>
-              <MiniDatePicker dark={dark} lang={th ? 'th' : 'en'} className={field} value={p.cTo} onChange={(v) => p.onTo(v)} ariaLabel={th ? 'ถึงวันที่' : 'To'} />
-            </div>
-          </div>
-        ) : (
-          <div className="hidden lg:block" />
-        )}
-        <button type="button" disabled={!p.active} onClick={p.onReset} className="h-9 px-3 rounded-xl text-[11px] font-black border border-purple-300 text-purple-700 hover:bg-purple-50 disabled:opacity-40 lg:justify-self-end lg:w-full">
+        <button type="button" disabled={!p.active} onClick={p.onReset} className="h-9 px-3 rounded-xl text-[11px] font-black border border-purple-300 text-purple-700 hover:bg-purple-50 disabled:opacity-40 lg:justify-self-end lg:w-full cursor-pointer">
           {th ? 'ล้างตัวกรอง' : 'Reset filters'}
         </button>
       </div>
+      {p.period === 'custom' && (
+        <div className="flex flex-col gap-1 max-w-sm">
+          <span className={lab}>{th ? 'กำหนดช่วงวันที่' : 'Custom dates'}</span>
+          <div className="flex items-center gap-1.5">
+            <MiniDatePicker dark={dark} lang={th ? 'th' : 'en'} className={field} value={p.cFrom} onChange={(v) => p.onFrom(v)} ariaLabel={th ? 'ตั้งแต่วันที่' : 'From'} />
+            <span className={'text-xs font-bold ' + p.sub}>–</span>
+            <MiniDatePicker dark={dark} lang={th ? 'th' : 'en'} className={field} value={p.cTo} onChange={(v) => p.onTo(v)} ariaLabel={th ? 'ถึงวันที่' : 'To'} />
+          </div>
+        </div>
+      )}
       <p className={'flex items-center gap-1.5 text-[11px] font-semibold ' + p.sub}>
         <Info className="w-3.5 h-3.5 shrink-0" />
         {status}

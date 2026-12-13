@@ -115,6 +115,7 @@ import ManageSemestersModal from './ManageSemestersModal';
 import { useSemesters } from '../lib/semesters';
 import { semesterLabel, getEvaluationFormUrl } from '../constants/semesters';
 import ReportPanel from './ReportPanel';
+import { AdminQuickEvaluationForm, AdminSupervisionCoveragePlanner, type QuickEvalPrefill } from './AdminSupervisionTools';
 import { isAdminEmail } from '../constants/access';
 
 /** WorkLoop logo: a loop arrow (recurring monitoring) around a check mark (work done). */
@@ -3431,11 +3432,38 @@ function AdminBookingPanel({ scheduleData, theme, lang, user }: { scheduleData: 
   );
 }
 
-function AdminToolbox({ teacherData, scheduleData, normalizeDate, semesterLabelText, theme, lang, user }: { teacherData: any; scheduleData: any; normalizeDate: (s: string) => string; semesterLabelText: string; theme: string; lang: string; user: any }) {
+function AdminToolbox({
+  teacherData,
+  scheduleData,
+  normalizeDate,
+  semesterLabelText,
+  semesterId,
+  teacherSheetId,
+  accessToken,
+  onSyncedToSheet,
+  theme,
+  lang,
+  user,
+}: {
+  teacherData: any;
+  scheduleData: any;
+  normalizeDate: (s: string) => string;
+  semesterLabelText: string;
+  semesterId: string;
+  teacherSheetId?: string;
+  accessToken?: string | null;
+  onSyncedToSheet?: () => void;
+  theme: string;
+  lang: string;
+  user: any;
+}) {
   const th = lang === 'th';
   const dark = theme === 'dark';
-  const [sec, setSec] = useState<string>('assistant');
+  const [sec, setSec] = useState<string>('quick-eval');
+  const [evalPrefill, setEvalPrefill] = useState<QuickEvalPrefill | null>(null);
   const secs: { k: string; th: string; en: string }[] = [
+    { k: 'quick-eval', th: 'บันทึกนิเทศในแอป', en: 'Quick Evaluation' },
+    { k: 'coverage', th: 'ติดตาม & นัดนิเทศ', en: 'Coverage & Planner' },
     { k: 'assistant', th: 'ผู้ช่วยเอกสาร AI', en: 'AI document helper' },
     { k: 'library', th: 'คลังเอกสาร', en: 'Document library' },
     { k: 'forms', th: 'แบบฟอร์มโรงเรียน', en: 'School forms' },
@@ -3453,11 +3481,41 @@ function AdminToolbox({ teacherData, scheduleData, normalizeDate, semesterLabelT
       <div className="flex flex-wrap gap-1.5">
         {secs.map((s) => (
           <button key={s.k} type="button" onClick={() => setSec(s.k)}
-            className={cn("px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold", sec === s.k ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300 hover:bg-slate-800" : "border-purple-200 text-purple-700 hover:bg-purple-50"))}>
+            className={cn("px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer", sec === s.k ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300 hover:bg-slate-800" : "border-purple-200 text-purple-700 hover:bg-purple-50"))}>
             {th ? s.th : s.en}
           </button>
         ))}
       </div>
+      {sec === 'quick-eval' && (
+        <AdminQuickEvaluationForm
+          teacherData={teacherData}
+          scheduleData={scheduleData}
+          semesterId={semesterId}
+          teacherSheetId={teacherSheetId}
+          accessToken={accessToken}
+          onSyncedToSheet={onSyncedToSheet}
+          theme={theme}
+          lang={lang}
+          user={user}
+          prefill={evalPrefill}
+          onClearPrefill={() => setEvalPrefill(null)}
+        />
+      )}
+      {sec === 'coverage' && (
+        <AdminSupervisionCoveragePlanner
+          teacherData={teacherData}
+          scheduleData={scheduleData}
+          normalizeDate={normalizeDate}
+          semesterId={semesterId}
+          theme={theme}
+          lang={lang}
+          user={user}
+          onStartQuickEval={(prefill) => {
+            setEvalPrefill(prefill);
+            setSec('quick-eval');
+          }}
+        />
+      )}
       {sec === 'assistant' && <AdminDocAssistant theme={theme} lang={lang} />}
       {sec === 'library' && <AdminDocLibrary theme={theme} lang={lang} user={user} />}
       {sec === 'forms' && <AdminDocLibrary theme={theme} lang={lang} user={user} fixedCat="form" />}
@@ -4231,7 +4289,23 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       try {
         const canvas = await captureElementToCanvas(element, {
           backgroundColor: theme === 'dark' ? '#0f172a' : '#ffffff',
-          scale: 2
+          scale: 2,
+          cloneFix: (doc) => {
+            const root = doc.getElementById(elementId);
+            if (!root) return;
+            root.querySelectorAll<HTMLElement>('.print\\:hidden').forEach((n) => {
+              n.style.display = 'none';
+            });
+            root.querySelectorAll<HTMLElement>('h2, h3, h4, p, span, div').forEach((n) => {
+              const cls = typeof n.className === 'string' ? n.className : '';
+              if (cls.includes('truncate')) {
+                n.style.overflow = 'visible';
+                n.style.whiteSpace = 'normal';
+                n.style.textOverflow = 'clip';
+                n.style.lineHeight = '1.45';
+              }
+            });
+          },
         });
         const blob = await canvasToPngBlob(canvas);
         setNotification(null);
@@ -7366,9 +7440,9 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                               ? 'bg-slate-800/70 border-slate-700/70'
                               : 'bg-white/85 border-purple-100/90 shadow-xs shadow-purple-200/20'
                           );
-                          const bentoLabel = cn(
-                            'text-[8px] font-black uppercase tracking-wider mb-1.5 block',
-                            theme === 'dark' ? 'text-slate-400' : 'text-purple-400'
+                          const bentoLabel = (colorLight: string, colorDark: string) => cn(
+                            'text-[8.5px] font-black uppercase tracking-wider mb-2 block',
+                            theme === 'dark' ? colorDark : colorLight
                           );
                           const teacherOptions = Array.from(new Set(rows.map(r => String(r[coTeacherIdx] || '').trim()).filter(Boolean))).sort();
                           const timeItems: { id: 'Today' | 'Weekly' | 'Monthly' | 'All'; short: string }[] = [
@@ -7391,10 +7465,10 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                                   type="button"
                                   onClick={() => setRadarTimeFilter(item.id)}
                                   className={cn(
-                                    'py-1.5 px-1 text-[9px] font-black rounded-lg transition-all whitespace-nowrap truncate',
+                                    'py-1.5 px-1 text-[9.5px] font-black rounded-lg transition-all whitespace-nowrap truncate cursor-pointer',
                                     radarTimeFilter === item.id
-                                      ? (theme === 'dark' ? 'bg-[#8b6ff0] text-white shadow-xs' : 'bg-white text-violet-600 shadow-xs')
-                                      : (theme === 'dark' ? 'text-slate-400' : 'text-slate-500')
+                                      ? (theme === 'dark' ? 'bg-[#2E1F4F] text-[#DDD6FE] shadow-xs' : 'bg-[#EFE5FF] text-[#6D28D9] shadow-2xs')
+                                      : (theme === 'dark' ? 'text-slate-400' : 'text-slate-600')
                                   )}
                                 >
                                   {item.short}
@@ -7404,20 +7478,40 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                           );
 
                           const renderTimeGrid2x2 = () => (
-                            <div className="grid grid-cols-2 gap-1.5">
+                            <div className="grid grid-cols-2 grid-rows-2 gap-1.5 flex-1">
                               {timeItems.map((item) => (
                                 <button
                                   key={item.id}
                                   type="button"
                                   onClick={() => setRadarTimeFilter(item.id)}
                                   className={cn(
-                                    'py-2 px-1.5 text-[9.5px] font-black rounded-xl transition-all whitespace-nowrap truncate cursor-pointer',
+                                    'py-2 px-1.5 text-[10px] font-black rounded-xl transition-all whitespace-nowrap truncate cursor-pointer flex items-center justify-center',
                                     radarTimeFilter === item.id
                                       ? (theme === 'dark' ? 'bg-[#2E1F4F] text-[#DDD6FE] shadow-xs' : 'bg-[#EFE5FF] text-[#6D28D9] shadow-2xs')
                                       : (theme === 'dark' ? 'bg-slate-900/70 text-slate-300' : 'bg-slate-100/80 text-slate-600')
                                   )}
                                 >
                                   {item.short}
+                                </button>
+                              ))}
+                            </div>
+                          );
+
+                          const renderViewStack = () => (
+                            <div className="flex flex-col gap-1.5 flex-1 justify-between">
+                              {viewItems.map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setRadarDisplayMode(opt.id as any)}
+                                  className={cn(
+                                    'py-1.5 px-2.5 text-[10px] font-black rounded-xl transition-all whitespace-nowrap truncate cursor-pointer text-center',
+                                    radarDisplayMode === opt.id
+                                      ? (theme === 'dark' ? 'bg-teal-600/90 text-white shadow-xs' : 'bg-teal-50 text-teal-700 border border-teal-200/80 shadow-2xs')
+                                      : (theme === 'dark' ? 'bg-slate-900/70 text-slate-300' : 'bg-slate-100/80 text-slate-600')
+                                  )}
+                                >
+                                  {lang === 'th' ? opt.fullTh : opt.fullEn}
                                 </button>
                               ))}
                             </div>
@@ -7431,10 +7525,10 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                                   type="button"
                                   onClick={() => setRadarDisplayMode(opt.id as any)}
                                   className={cn(
-                                    'py-1.5 px-1 text-[9px] font-black rounded-lg transition-all whitespace-nowrap truncate',
+                                    'py-1.5 px-1 text-[9.5px] font-black rounded-lg transition-all whitespace-nowrap truncate cursor-pointer',
                                     radarDisplayMode === opt.id
                                       ? (theme === 'dark' ? 'bg-teal-600 text-white shadow-xs' : 'bg-white text-teal-600 shadow-xs')
-                                      : (theme === 'dark' ? 'text-slate-400' : 'text-slate-500')
+                                      : (theme === 'dark' ? 'text-slate-400' : 'text-slate-600')
                                   )}
                                 >
                                   {lang === 'th' ? opt.fullTh : opt.fullEn}
@@ -7448,7 +7542,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                               value={selectedRadarTeacher}
                               onChange={(e) => setSelectedRadarTeacher(e.target.value)}
                               className={cn(
-                                'w-full px-2.5 rounded-xl border text-[10px] font-black outline-none transition-all cursor-pointer h-[32px] truncate',
+                                'w-full px-3 rounded-xl border text-[10.5px] font-black outline-none transition-all cursor-pointer h-[34px] truncate',
                                 theme === 'dark'
                                   ? 'bg-slate-900/80 border-slate-700 text-white focus:border-rose-500'
                                   : 'bg-rose-50/60 border-rose-200/80 text-rose-700 focus:border-rose-400'
@@ -7462,7 +7556,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                           );
 
                           return (
-                            <div className="mb-6 space-y-3">
+                            <div className="mb-5 space-y-2.5">
                               {/* Title Row */}
                               <div className="flex items-center gap-2.5 min-w-0">
                                 <div className={cn("w-9 h-9 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-slate-800" : "bg-purple-50")}>
@@ -7474,45 +7568,51 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                                 </div>
                               </div>
 
-                              {/* Hero Pudding Bento (Portrait & Landscape) — open transparent stage with realistic base shadow */}
+                              {/* Bento Box Mobile Filter Layout (Portrait & Landscape) */}
                               {isPhoneLandscape ? (
-                                <div className="grid grid-cols-[118px_minmax(0,1fr)] gap-2.5 items-stretch">
-                                  <div className="flex items-center justify-center overflow-visible">
-                                    <PuddingCompanion dark={theme === 'dark'} lang={lang} className="w-[114px] h-[114px] -my-2" />
-                                  </div>
-                                  <div className="flex flex-col gap-2 min-w-0">
-                                    <div className="grid grid-cols-[1.45fr_1fr] gap-2 items-stretch">
-                                      <div className={cn(bentoTile, 'flex flex-col justify-center')}>{renderTimeRow()}</div>
-                                      <div className={cn(bentoTile, 'flex flex-col justify-center')}>{renderTeacherSelect()}</div>
+                                <div className="flex flex-col gap-2 min-w-0">
+                                  <div className="grid grid-cols-[1.45fr_1fr] gap-2 items-stretch">
+                                    <div className={cn(bentoTile, 'flex flex-col justify-center')}>
+                                      <span className={bentoLabel('text-purple-500', 'text-purple-300')}>{lang === 'th' ? 'ช่วงเวลา' : 'Period'}</span>
+                                      {renderTimeRow()}
                                     </div>
-                                    <div className={bentoTile}>{renderViewTabs()}</div>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-2.5">
-                                  <div className="grid grid-cols-[minmax(0,0.95fr)_minmax(0,1.25fr)] gap-2.5 items-stretch">
-                                    <div className="flex items-center justify-center overflow-visible">
-                                      <PuddingCompanion dark={theme === 'dark'} lang={lang} className="w-[146px] h-[146px] -my-2" />
-                                    </div>
-                                    <div className="flex flex-col gap-2.5 min-w-0">
-                                      <div className={bentoTile}>
-                                        <span className={bentoLabel}>{lang === 'th' ? 'ช่วงเวลา' : 'Period'}</span>
-                                        {renderTimeGrid2x2()}
-                                      </div>
-                                      <div className={bentoTile}>
-                                        {renderTeacherSelect()}
-                                      </div>
+                                    <div className={cn(bentoTile, 'flex flex-col justify-center')}>
+                                      <span className={bentoLabel('text-rose-500', 'text-rose-300')}>{lang === 'th' ? 'ผู้สอน' : 'Teacher'}</span>
+                                      {renderTeacherSelect()}
                                     </div>
                                   </div>
                                   <div className={bentoTile}>{renderViewTabs()}</div>
+                                </div>
+                              ) : (
+                                <div className="space-y-2.5">
+                                  {/* Row 1: 2-Column Interlocking Bento (Period 2x2 + Display 3-stack) */}
+                                  <div className="grid grid-cols-[1.06fr_0.94fr] gap-2.5 items-stretch">
+                                    <div className={cn(bentoTile, 'flex flex-col')}>
+                                      <span className={bentoLabel('text-purple-500', 'text-purple-300')}>{lang === 'th' ? 'ช่วงเวลา' : 'Period'}</span>
+                                      {renderTimeGrid2x2()}
+                                    </div>
+                                    <div className={cn(bentoTile, 'flex flex-col')}>
+                                      <span className={bentoLabel('text-teal-600', 'text-teal-300')}>{lang === 'th' ? 'มุมมอง' : 'Display'}</span>
+                                      {renderViewStack()}
+                                    </div>
+                                  </div>
+                                  {/* Row 2: Full-width Teacher Bento Tile */}
+                                  <div className={cn(bentoTile, 'flex items-center gap-2.5')}>
+                                    <span className={cn('text-[8.5px] font-black uppercase tracking-wider shrink-0 pl-1', theme === 'dark' ? 'text-rose-300' : 'text-rose-500')}>
+                                      {lang === 'th' ? 'ผู้สอน' : 'Teacher'}
+                                    </span>
+                                    <div className="flex-1 min-w-0">
+                                      {renderTeacherSelect()}
+                                    </div>
+                                  </div>
                                 </div>
                               )}
                             </div>
                           );
                         })() : (
-                        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-4 sm:gap-y-3.5 xl:flex xl:flex-row xl:items-center xl:justify-between xl:gap-4 mb-6 sm:mb-7">
+                        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 xl:gap-4 mb-6 sm:mb-7">
                           {/* Title */}
-                          <div className="col-start-1 row-start-1 flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-3 min-w-0">
                             <div className={cn("w-10 h-10 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-slate-800" : "bg-purple-50")}>
                               <BarChart3 className={cn("w-5 h-5", theme === 'dark' ? "text-purple-400" : "text-purple-600")} />
                             </div>
@@ -7522,17 +7622,8 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                             </div>
                           </div>
 
-                          {/* Decorative interactive pudding: compact top-right companion on iPad; hidden on desktop */}
-                          <div className="col-start-2 row-start-1 row-span-2 sm:row-span-1 xl:hidden flex items-center justify-center justify-self-end self-center shrink-0">
-                            <PuddingCompanion
-                              dark={theme === 'dark'}
-                              lang={lang}
-                              className="w-[132px] h-[132px] sm:w-[88px] sm:h-[88px] md:w-[96px] md:h-[96px] -my-3 sm:-my-3.5 md:-my-4 -mr-2 sm:-mr-1"
-                            />
-                          </div>
-
                           {/* Filter Controls: strictly 1 balanced full-width row on iPad (sm..lg), inline row on desktop (xl+) */}
-                          <div className="col-start-1 row-start-2 sm:col-span-2 xl:order-2 xl:ml-auto flex flex-wrap sm:flex-nowrap items-center gap-2 md:gap-2.5 min-w-0">
+                          <div className="xl:ml-auto flex flex-wrap sm:flex-nowrap items-center gap-2 md:gap-2.5 min-w-0">
                             {/* Date Filter */}
                             <div className={cn(
                               "flex p-0.5 rounded-full border shrink-0",
@@ -8663,10 +8754,10 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         <Activity className="w-5 h-5" />
                       </div>
                       <div>
-                        <h2 className={cn("text-base font-black transition-colors", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
+                        <h2 className={cn("text-base font-black leading-snug transition-colors", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
                           {lang === 'th' ? 'สรุปสถิติสำคัญ' : 'Statistics Dashboard'}
                         </h2>
-                        <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-lime-500/10 text-lime-500 border border-lime-500/20 inline-block mt-0.5">
+                        <span className="text-[11px] font-bold leading-normal px-2.5 py-1 rounded-full bg-lime-500/10 text-lime-600 dark:text-lime-400 border border-lime-500/20 inline-block mt-1">
                           {lang === 'th' ? 'รวมข้อมูลประเมินครู & แบบสะท้อนคิดของนักเรียน' : 'Includes FT Performance & Student Feedbacks'}
                         </span>
                       </div>
@@ -8779,40 +8870,40 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
                       {/* Stat Card 1 - Total */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-purple-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'การประเมินการปฏิบัติงานทั้งหมด' : 'Total Observations'}
                         </span>
-                        <div className="flex items-baseline gap-2 mt-2">
-                          <span className={cn("text-2xl sm:text-3xl font-black", theme === 'dark' ? "text-purple-300" : "text-purple-900")}>
+                        <div className="flex items-baseline gap-2">
+                          <span className={cn("text-2xl sm:text-3xl font-black leading-none", theme === 'dark' ? "text-purple-300" : "text-purple-900")}>
                             {teacherStats.total}
                           </span>
-                          <span className="text-xs text-slate-400 font-bold">{lang === 'th' ? 'รายการ' : 'records'}</span>
+                          <span className="text-xs text-slate-400 font-bold leading-snug">{lang === 'th' ? 'รายการ' : 'records'}</span>
                         </div>
-                        <div className="text-[10px] text-slate-400 font-bold mt-1 truncate">
-                          {lang === 'th' ? 'อัปเดตล่าสุด: ' : 'Latest: '} {teacherStats.latestTime !== '-' ? teacherStats.latestTime.split(' ')[0] : '-'}
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-bold leading-snug break-words">
+                          {lang === 'th' ? 'อัปเดตล่าสุด: ' : 'Latest: '}{teacherStats.latestTime !== '-' ? teacherStats.latestTime.split(' ')[0] : '-'}
                         </div>
                       </div>
 
                       {/* Stat Card 2 - Average Rating */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-purple-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'คะแนนระดับการสอนเฉลี่ย' : 'Teaching Avg Rating'}
                         </span>
-                        <div className="flex items-baseline gap-2 mt-2">
-                          <span className={cn("text-2xl sm:text-3xl font-black text-amber-500")}>
+                        <div className="flex items-baseline gap-2">
+                          <span className={cn("text-2xl sm:text-3xl font-black leading-none text-amber-500")}>
                             {teacherStats.averageScore > 0 ? teacherStats.averageScore.toFixed(2) : '-'}
                           </span>
-                          <span className="text-xs text-slate-400 font-bold">/ 10.00</span>
+                          <span className="text-xs text-slate-400 font-bold leading-snug">/ 10.00</span>
                         </div>
-                        <div className="text-[10px] text-slate-400 font-semibold mt-1 flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-amber-400 inline shrink-0" />
-                          <span className="truncate">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold leading-snug flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-amber-400 inline shrink-0" />
+                          <span className="break-words">
                             {teacherStats.averageScore >= 8.33 ? (lang === 'th' ? 'ยอดเยี่ยมมาก' : 'Excellent') : 
                              teacherStats.averageScore >= 5.83 ? (lang === 'th' ? 'อยู่ตามเกณฑ์มาตรฐาน' : 'Meets standard') : 
                              teacherStats.averageScore > 0 ? (lang === 'th' ? 'พอใช้ตามระเบียบ' : 'Fair') : '-'}
@@ -8822,41 +8913,41 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
 
                       {/* Stat Card 3 - Top Foreign Teacher */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-purple-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'ครูต่างชาติที่มีกิจกรรมสูงสุด' : 'Most Observed Teacher'}
                         </span>
-                        <div className="mt-2 min-h-[38px] flex flex-col justify-center">
-                          <h4 className={cn("text-xs sm:text-xs font-black truncate", theme === 'dark' ? "text-slate-200" : "text-purple-950")}>
+                        <div className="flex flex-col justify-center py-0.5">
+                          <h4 className={cn("text-xs sm:text-[13px] font-black leading-snug break-words", theme === 'dark' ? "text-slate-200" : "text-purple-950")}>
                             {getCleanTeacherName(teacherStats.topTeacher)}
                           </h4>
                         </div>
-                        <p className="text-[10px] text-slate-400 font-semibold mt-1 truncate">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold leading-snug break-words">
                           {lang === 'th' ? 'ได้รับการนิเทศการสอนบ่อยที่สุด' : 'Most records submission volume'}
                         </p>
                       </div>
 
                       {/* Stat Card 4 - Quality Level Distribution */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-purple-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'สัดส่วนประเมินการสอน' : 'Teaching Level Distribution'}
                         </span>
-                        <div className="flex flex-col gap-1 mt-1 text-[9px] font-bold">
+                        <div className="flex flex-col gap-1.5 text-[11px] font-bold leading-snug">
                           <div className="flex items-center justify-between">
-                            <span className="text-lime-500">{lang === 'th' ? 'ดีมาก (Excellent)' : 'Excellent'}</span>
+                            <span className="text-lime-600 dark:text-lime-400">{lang === 'th' ? 'ดีมาก (Excellent)' : 'Excellent'}</span>
                             <span className={theme === 'dark' ? "text-slate-300" : "text-slate-700"}>{teacherStats.excellentCount}</span>
                           </div>
                           <div className="flex items-center justify-between">
-                            <span className="text-yellow-500">{lang === 'th' ? 'ดี (Good)' : 'Good'}</span>
+                            <span className="text-amber-500">{lang === 'th' ? 'ดี (Good)' : 'Good'}</span>
                             <span className={theme === 'dark' ? "text-slate-300" : "text-slate-700"}>{teacherStats.goodCount}</span>
                           </div>
                           <div className="flex items-center justify-between">
-                            <span className="text-orange-400">{lang === 'th' ? 'พอใช้ (Fair)' : 'Fair'}</span>
+                            <span className="text-orange-500">{lang === 'th' ? 'พอใช้ (Fair)' : 'Fair'}</span>
                             <span className={theme === 'dark' ? "text-slate-300" : "text-slate-700"}>{teacherStats.fairCount}</span>
                           </div>
                         </div>
@@ -8868,7 +8959,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                   <div className="flex flex-col gap-4 border-t border-dashed border-slate-200 dark:border-slate-800 pt-6">
                     <div className="flex items-center gap-2">
                       <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                      <h3 className={cn("text-xs sm:text-sm font-black uppercase tracking-wider", theme === 'dark' ? "text-emerald-300" : "text-emerald-900")}>
+                      <h3 className={cn("text-xs sm:text-sm font-black uppercase tracking-wider leading-snug", theme === 'dark' ? "text-emerald-300" : "text-emerald-900")}>
                         {lang === 'th' ? '2. ส่วนสถิติสะท้อนคิดและผลตอบรับของนักเรียน (Student feedback stats)' : '2. Student Feedback & Learning Satisfaction (Reflective Analytics)'}
                       </h3>
                     </div>
@@ -8876,40 +8967,40 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
                       {/* Stat Card 1 - Total */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-emerald-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'จำนวนสะท้อนคิดสะสม' : 'Total Feedbacks'}
                         </span>
-                        <div className="flex items-baseline gap-2 mt-2">
-                          <span className={cn("text-2xl sm:text-3xl font-black", theme === 'dark' ? "text-emerald-300" : "text-emerald-900")}>
+                        <div className="flex items-baseline gap-2">
+                          <span className={cn("text-2xl sm:text-3xl font-black leading-none", theme === 'dark' ? "text-emerald-300" : "text-emerald-900")}>
                             {studentStats.total}
                           </span>
-                          <span className="text-xs text-slate-400 font-bold">{lang === 'th' ? 'รายการ' : 'records'}</span>
+                          <span className="text-xs text-slate-400 font-bold leading-snug">{lang === 'th' ? 'รายการ' : 'records'}</span>
                         </div>
-                        <div className="text-[10px] text-slate-400 font-bold mt-1 truncate">
-                          {lang === 'th' ? 'อัปเดตล่าสุด: ' : 'Latest: '} {studentStats.latestTime !== '-' ? studentStats.latestTime.split(' ')[0] : '-'}
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-bold leading-snug break-words">
+                          {lang === 'th' ? 'อัปเดตล่าสุด: ' : 'Latest: '}{studentStats.latestTime !== '-' ? studentStats.latestTime.split(' ')[0] : '-'}
                         </div>
                       </div>
 
                       {/* Stat Card 2 - Average Rating */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-emerald-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'คะแนนความเข้าใจและความสุขเฉลี่ย' : 'Learning Avg Score'}
                         </span>
-                        <div className="flex items-baseline gap-2 mt-2">
-                          <span className={cn("text-2xl sm:text-3xl font-black text-amber-500")}>
+                        <div className="flex items-baseline gap-2">
+                          <span className={cn("text-2xl sm:text-3xl font-black leading-none text-amber-500")}>
                             {studentStats.averageScore > 0 ? studentStats.averageScore.toFixed(2) : '-'}
                           </span>
-                          <span className="text-xs text-slate-400 font-bold">/ 10.00</span>
+                          <span className="text-xs text-slate-400 font-bold leading-snug">/ 10.00</span>
                         </div>
-                        <div className="text-[10px] text-slate-400 font-semibold mt-1 flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-amber-400 inline shrink-0" />
-                          <span className="truncate">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold leading-snug flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-amber-400 inline shrink-0" />
+                          <span className="break-words">
                             {studentStats.averageScore >= 8.33 ? (lang === 'th' ? 'เข้าใจดีเยี่ยม' : 'Excellent understanding') : 
                              studentStats.averageScore >= 5.83 ? (lang === 'th' ? 'เรียนรู้ได้ดีตามเกณฑ์' : 'Good standard') : 
                              studentStats.averageScore > 0 ? (lang === 'th' ? 'พอใช้รับมือได้' : 'Developing') : '-'}
@@ -8919,31 +9010,31 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
 
                       {/* Stat Card 3 - Top Foreign Teacher (Evaluated by Student) */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-emerald-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'วิชาที่มีกระแสสะท้อนคิดหลัก' : 'Most Active Subject'}
                         </span>
-                        <div className="mt-2 min-h-[38px] flex flex-col justify-center">
-                          <h4 className={cn("text-xs sm:text-xs font-black truncate", theme === 'dark' ? "text-slate-200" : "text-emerald-950")}>
+                        <div className="flex flex-col justify-center py-0.5">
+                          <h4 className={cn("text-xs sm:text-[13px] font-black leading-snug break-words", theme === 'dark' ? "text-slate-200" : "text-emerald-950")}>
                             {studentStats.topTeacher}
                           </h4>
                         </div>
-                        <p className="text-[10px] text-slate-400 font-semibold mt-1 truncate">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold leading-snug break-words">
                           {lang === 'th' ? 'นักเรียนเขียนแสดงความคิดเห็นสูงสุด' : 'Highest student review counts'}
                         </p>
                       </div>
 
                       {/* Stat Card 4 - Quality Level Distribution */}
                       <div className={cn(
-                        "p-4 rounded-xl flex flex-col justify-between min-h-[110px] transition-all relative overflow-hidden border hover:border-emerald-500/30 hover:shadow-md",
+                        "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
                         theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'สัดส่วนประเมินฝั่งผู้เรียน' : 'Learning Satisfaction Levels'}
                         </span>
-                        <div className="flex flex-col gap-1 mt-1 text-[9px] font-bold">
+                        <div className="flex flex-col gap-1.5 text-[11px] font-bold leading-snug">
                           <div className="flex items-center justify-between">
                             <span className="text-lime-500">{lang === 'th' ? 'เข้าใจมาก (Excellent)' : 'Excellent'}</span>
                             <span className={theme === 'dark' ? "text-slate-300" : "text-slate-700"}>{studentStats.excellentCount}</span>
@@ -8967,38 +9058,37 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
                   className={cn(
-                    "px-4 sm:px-10 py-6 sm:py-8 rounded-2xl sm:rounded-[3rem] shadow-sm flex flex-col gap-6 transition-colors",
+                    "px-4 sm:px-10 py-4 sm:py-8 rounded-2xl sm:rounded-[3rem] shadow-sm flex flex-col gap-4 sm:gap-6 transition-colors",
                     theme === 'dark' ? "bg-slate-900 border border-slate-800" : "bg-white border border-purple-50 shadow-slate-200/50"
                   )}
                 >
                   <div className="flex flex-col gap-3">
                     <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 w-full">
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 flex-1 min-w-0">
-                        <span className={cn("text-lg font-black transition-colors shrink-0", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
-                          {t.spreadsheetView}
-                        </span>
-                        <div className="relative group w-full sm:max-w-xs md:max-w-sm">
-                          <Search className={cn("absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors", theme === 'dark' ? "text-slate-600 group-focus-within:text-lime-400" : "text-lime-500 group-focus-within:text-lime-600")} />
-                          <input 
-                            type="text" 
-                            placeholder={t.searchPlaceholder}
-                            value={filterQuery}
-                            onChange={(e) => setFilterQuery(e.target.value)}
-                            className={cn(
-                              "pl-12 pr-6 py-2.5 rounded-full text-xs font-bold outline-none w-full transition-all shadow-sm",
-                              theme === 'dark' 
-                                ? "bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-700 focus:ring-4 focus:ring-lime-500/10 focus:border-lime-500/50" 
-                                : "bg-white border border-slate-100 text-lime-950 placeholder:text-lime-300 focus:ring-4 focus:ring-lime-500/5 focus:border-lime-400"
-                            )}
-                          />
-                        </div>
+                      <span className={cn("text-base sm:text-lg font-black transition-colors shrink-0 order-1", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
+                        {t.spreadsheetView}
+                      </span>
+
+                      <div className="relative group w-full sm:flex-1 sm:max-w-xs md:max-w-sm order-3 sm:order-2">
+                        <Search className={cn("absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none z-10 transition-colors", theme === 'dark' ? "text-slate-400 group-focus-within:text-lime-400" : "text-lime-500 group-focus-within:text-lime-600")} />
+                        <input 
+                          type="text" 
+                          placeholder={t.searchPlaceholder}
+                          value={filterQuery}
+                          onChange={(e) => setFilterQuery(e.target.value)}
+                          className={cn(
+                            "pl-10 pr-4 py-2.5 rounded-full text-xs font-bold outline-none w-full transition-all shadow-sm",
+                            theme === 'dark' 
+                              ? "bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:ring-4 focus:ring-lime-500/10 focus:border-lime-500/50" 
+                              : "bg-white border border-slate-100 text-lime-950 placeholder:text-slate-400 focus:ring-4 focus:ring-lime-500/5 focus:border-lime-400"
+                          )}
+                        />
                       </div>
 
-                      {/* Advanced filter toggler button (flush right) */}
+                      {/* Advanced filter toggler button (top-right on mobile, flush right on sm+) */}
                       <button 
                         onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
                         className={cn(
-                          "ml-auto shrink-0 whitespace-nowrap flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-bold transition-all shadow-sm border cursor-pointer hover:opacity-90 active:scale-95",
+                          "order-2 sm:order-3 sm:ml-auto shrink-0 whitespace-nowrap flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full text-[11px] sm:text-xs font-bold transition-all shadow-sm border cursor-pointer hover:opacity-90 active:scale-95",
                           showAdvancedFilters 
                             ? (theme === 'dark' ? "bg-purple-500/20 text-purple-400 border-purple-500/40" : "bg-purple-100 text-purple-700 border-purple-300")
                             : (theme === 'dark' ? "bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100")
@@ -9228,30 +9318,30 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                   </div>
 
                   <div className={cn(
-                    "px-6 sm:px-10 py-4 sm:py-6 border-b flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors",
+                    "px-4 sm:px-10 py-3.5 sm:py-6 border-b flex flex-row items-center justify-between gap-2 sm:gap-4 transition-colors",
                     theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-purple-50/30 border-purple-50"
                   )}>
-                    <div className="flex items-center gap-4">
-                      <div className="w-8 h-8 rounded-xl bg-purple-500 flex items-center justify-center text-white">
+                    <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-xl bg-purple-500 flex items-center justify-center text-white shrink-0">
                         <LayoutDashboard className="w-4 h-4" />
                       </div>
-                      <div>
-                        <h3 className={cn("text-[8.4px] sm:text-xs font-black uppercase tracking-widest", theme === 'dark' ? "text-purple-400" : "text-purple-700")}>{t.teacherMode}</h3>
-                        <p className="text-[9px] font-bold text-slate-400">Teacher Performance Data</p>
+                      <div className="min-w-0">
+                        <h3 className={cn("text-[9px] sm:text-xs font-black uppercase tracking-widest truncate", theme === 'dark' ? "text-purple-400" : "text-purple-700")}>{t.teacherMode}</h3>
+                        <p className="text-[9px] font-bold text-slate-400 truncate">Teacher Performance Data</p>
                       </div>
                     </div>
                     
-                    <div className="flex flex-wrap items-center gap-2 print:hidden">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 print:hidden">
                       {/* Download Excel */}
                       <button 
                         onClick={() => handleExportCustom(teacherData, 'excel', 'Teacher_Performance_Data')}
                         title={lang === 'th' ? "ดาวน์โหลดไฟล์ Excel (.xlsx)" : "Download Excel file (.xlsx)"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-purple-400 hover:text-white" : "bg-purple-50 text-purple-600 hover:bg-purple-100 shadow-sm"
                         )}
                       >
-                        <FileSpreadsheet className="w-4 h-4" />
+                        <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'Excel' : 'Excel'}</span>
                       </button>
 
@@ -9260,11 +9350,11 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         onClick={() => handleExportCustom(teacherData, 'csv', 'Teacher_Performance_Data')}
                         title={lang === 'th' ? "ดาวน์โหลดไฟล์ CSV (.csv)" : "Download CSV file (.csv)"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-purple-400 hover:text-white" : "bg-purple-50 text-purple-600 hover:bg-purple-100 shadow-sm"
                         )}
                       >
-                        <Download className="w-4 h-4" />
+                        <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'CSV' : 'CSV'}</span>
                       </button>
 
@@ -9273,11 +9363,11 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         onClick={() => triggerPrintSpreadsheet('teacher')}
                         title={lang === 'th' ? "สั่งพิมพ์ตารางนี้" : "Print this table"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-purple-400 hover:text-white" : "bg-purple-50 text-purple-700 hover:bg-purple-100 shadow-sm"
                         )}
                       >
-                        <Printer className="w-4 h-4" />
+                        <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'พิมพ์' : 'Print'}</span>
                       </button>
 
@@ -9286,11 +9376,11 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         onClick={() => window.open(`https://docs.google.com/spreadsheets/d/${teacherId}`, '_blank')}
                         title={lang === 'th' ? "เปิดดูบน Google Sheets รายละเอียดทั้งหมด" : "Open raw Google Sheets"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-slate-400 hover:text-white" : "bg-white text-slate-500 hover:text-purple-600 shadow-sm border border-slate-100"
                         )}
                       >
-                        <ExternalLink className="w-4 h-4" />
+                        <ExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'ดูชีตจริง' : 'Sheets'}</span>
                       </button>
                     </div>
@@ -9330,30 +9420,30 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                   </div>
 
                   <div className={cn(
-                    "px-6 sm:px-10 py-4 sm:py-6 border-b flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors",
+                    "px-4 sm:px-10 py-3.5 sm:py-6 border-b flex flex-row items-center justify-between gap-2 sm:gap-4 transition-colors",
                     theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-emerald-50/30 border-emerald-50"
                   )}>
-                    <div className="flex items-center gap-4">
-                      <div className="w-8 h-8 rounded-2xl bg-emerald-500 flex items-center justify-center text-white">
+                    <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center text-white shrink-0">
                         <UserCheck className="w-4 h-4" />
                       </div>
-                      <div>
-                        <h3 className={cn("text-[8.4px] sm:text-xs font-black uppercase tracking-widest", theme === 'dark' ? "text-emerald-400" : "text-emerald-700")}>{t.studentMode}</h3>
-                        <p className="text-[9px] font-bold text-slate-400">Student Assignment Data</p>
+                      <div className="min-w-0">
+                        <h3 className={cn("text-[9px] sm:text-xs font-black uppercase tracking-widest truncate", theme === 'dark' ? "text-emerald-400" : "text-emerald-700")}>{t.studentMode}</h3>
+                        <p className="text-[9px] font-bold text-slate-400 truncate">Student Assignment Data</p>
                       </div>
                     </div>
                     
-                    <div className="flex flex-wrap items-center gap-2 print:hidden">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 print:hidden">
                       {/* Download Excel */}
                       <button 
                         onClick={() => handleExportCustom(studentData, 'excel', 'Student_Assignment_Data')}
                         title={lang === 'th' ? "ดาวน์โหลดไฟล์ Excel (.xlsx)" : "Download Excel file (.xlsx)"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-emerald-400 hover:text-white" : "bg-emerald-50 text-emerald-600 hover:bg-emerald-100 shadow-sm"
                         )}
                       >
-                        <FileSpreadsheet className="w-4 h-4" />
+                        <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'Excel' : 'Excel'}</span>
                       </button>
 
@@ -9362,11 +9452,11 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         onClick={() => handleExportCustom(studentData, 'csv', 'Student_Assignment_Data')}
                         title={lang === 'th' ? "ดาวน์โหลดไฟล์ CSV (.csv)" : "Download CSV file (.csv)"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-emerald-400 hover:text-white" : "bg-emerald-50 text-emerald-600 hover:bg-emerald-100 shadow-sm"
                         )}
                       >
-                        <Download className="w-4 h-4" />
+                        <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'CSV' : 'CSV'}</span>
                       </button>
 
@@ -9375,11 +9465,11 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         onClick={() => triggerPrintSpreadsheet('student')}
                         title={lang === 'th' ? "สั่งพิมพ์ตารางนี้" : "Print this table"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-emerald-400 hover:text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 shadow-sm"
                         )}
                       >
-                        <Printer className="w-4 h-4" />
+                        <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'พิมพ์' : 'Print'}</span>
                       </button>
 
@@ -9388,11 +9478,11 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         onClick={() => window.open(`https://docs.google.com/spreadsheets/d/${studentId}/edit?resourcekey=&gid=${studentGid || ''}#gid=${studentGid || ''}`, '_blank')}
                         title={lang === 'th' ? "เปิดดูบน Google Sheets รายละเอียดทั้งหมด" : "Open raw Google Sheets"}
                         className={cn(
-                          "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                          "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer",
                           theme === 'dark' ? "bg-slate-800 text-slate-400 hover:text-white" : "bg-white text-slate-500 hover:text-emerald-600 shadow-sm border border-slate-100"
                         )}
                       >
-                        <ExternalLink className="w-4 h-4" />
+                        <ExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span className="hidden md:inline">{lang === 'th' ? 'ดูชีตจริง' : 'Sheets'}</span>
                       </button>
                     </div>
@@ -9471,6 +9561,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                   semesters={semesters}
                   accessToken={accessToken}
                   currentSemesterId={selectedSemesterId}
+                  user={user}
                 />
               </motion.div>
             ) : activeTab === 'today' ? (
@@ -9483,7 +9574,19 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
               </motion.div>
             ) : activeTab === 'toolbox' && isAdminEmail(user?.email) ? (
               <motion.div key="toolbox" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col gap-6 pb-10">
-                <AdminToolbox teacherData={teacherData} scheduleData={scheduleData} normalizeDate={normalizeDateStr} semesterLabelText={semesterLabel(selectedSemester, lang)} theme={theme} lang={lang} user={user} />
+                <AdminToolbox
+                  teacherData={teacherData}
+                  scheduleData={scheduleData}
+                  normalizeDate={normalizeDateStr}
+                  semesterLabelText={semesterLabel(selectedSemester, lang)}
+                  semesterId={selectedSemester.id}
+                  teacherSheetId={selectedSemester.teacherSheetId}
+                  accessToken={accessToken}
+                  onSyncedToSheet={handleRefreshClick}
+                  theme={theme}
+                  lang={lang}
+                  user={user}
+                />
               </motion.div>
             ) : activeTab === 'honor' ? (
               /* Teacher Honor System Tab */
@@ -9525,8 +9628,8 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
 
                       <div className="space-y-3.5">
                         {/* Legendary Rank */}
-                        <div className={cn("p-4 rounded-2xl border flex items-center gap-3.5 transition-all text-left", theme === 'dark' ? "bg-purple-950/20 border-purple-500/25 text-purple-200 hover:bg-purple-950/30" : "bg-purple-50/70 border-purple-200/80 text-purple-700 hover:bg-purple-100/30 shadow-3xs")}>
-                          <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 shadow-3xs", theme === 'dark' ? "bg-purple-950/60 border border-purple-800/20 text-purple-300" : "bg-purple-100/60 text-purple-600 border border-purple-200/60")}>
+                        <div className={cn("p-4 rounded-xl border flex items-center gap-3.5 transition-all text-left", theme === 'dark' ? "bg-purple-950/20 border-purple-500/25 text-purple-200 hover:bg-purple-950/30" : "bg-purple-50/70 border-purple-200/80 text-purple-700 hover:bg-purple-100/30 shadow-3xs")}>
+                          <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-lg flex items-center justify-center shrink-0 shadow-3xs", theme === 'dark' ? "bg-purple-950/60 border border-purple-800/20 text-purple-300" : "bg-purple-100/60 text-purple-600 border border-purple-200/60")}>
                             <Gem className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
@@ -9681,7 +9784,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                                       {item.count} <span className="text-[7.5px] sm:text-xs text-slate-400 dark:text-slate-500 font-normal">{lang === 'th' ? 'ครั้ง' : 'subs'}</span>
                                     </td>
                                     <td className="p-2 sm:p-4 text-right">
-                                      <span className={cn("px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[7.5px] sm:text-[9px] font-black inline-flex items-center gap-1 uppercase tracking-wider whitespace-nowrap", badgeColors)}>
+                                      <span className={cn("w-[92px] sm:w-[112px] h-[22px] sm:h-[26px] px-2 rounded-full text-[7.5px] sm:text-[9px] font-black inline-flex items-center justify-center gap-1 sm:gap-1.5 uppercase tracking-wider whitespace-nowrap align-middle", badgeColors)}>
                                         <TierIcon className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
                                         <span>{tierLabel}</span>
                                       </span>

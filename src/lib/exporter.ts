@@ -299,7 +299,11 @@ export async function captureElementToCanvas(
       clonedDoc.querySelectorAll('style').forEach((s) => s.remove());
       clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((s) => s.remove());
       const styleEl = clonedDoc.createElement('style');
-      styleEl.textContent = safeCss + '\n*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important;}\nhtml,body,*{font-family:"Sarabun","Noto Sans Thai",sans-serif!important;}';
+      styleEl.textContent =
+        safeCss +
+        '\n*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important;}' +
+        '\nhtml,body,*{font-family:"Sarabun","Noto Sans Thai",sans-serif!important;}' +
+        '\n.truncate{overflow:visible!important;text-overflow:clip!important;white-space:normal!important;word-break:break-word!important;line-height:1.45!important;}';
       clonedDoc.head.appendChild(styleEl);
       // Hide purely decorative blurred blobs (the blur is dropped in the capture, which leaves a hard-edged circle)
       clonedDoc.querySelectorAll<HTMLElement>('[class*="blur-"]').forEach((n) => {
@@ -393,60 +397,82 @@ const EXPORT_ROOT_ID = 'wl-export-timetable';
 
 export async function renderTimetableToCanvas(
   items: TimetableExportItem[],
-  opts: { title: string; subtitle?: string; lang: string; scale?: number }
+  opts: {
+    title: string;
+    subtitle?: string;
+    lang: string;
+    scale?: number;
+    customRoot?: { root: HTMLElement; tbody: HTMLElement } | null;
+    backgroundColor?: string;
+  }
 ): Promise<{ canvas: HTMLCanvasElement; rowBreaks: number[] }> {
   if (!items || items.length === 0) throw new Error('No timetable data to export');
-  const th = opts.lang === 'th';
-  const periodNum = (p: string) => {
-    const n = parseInt(p, 10);
-    return isNaN(n) ? 999 : n;
-  };
-  const periods = Array.from(new Set(items.map((i) => i.period))).sort((a, b) => periodNum(a) - periodNum(b));
-  const timeOf: Record<string, string> = {};
-  items.forEach((i) => {
-    if (!timeOf[i.period] && i.timeRange) timeOf[i.period] = i.timeRange.replace(/\s+/g, '');
-  });
-  const days = Array.from(new Set(items.map((i) => i.day))).sort((a, b) => dayRank(a) - dayRank(b));
-  const teachers = Array.from(new Set(items.map((i) => i.teacher)));
-  const colorOf = (t: string) => TEACHER_COLORS[teachers.indexOf(t) % TEACHER_COLORS.length];
 
-  const root = mk(
-    'div',
-    'position:absolute;left:0;top:0;z-index:-1;pointer-events:none;background:#ffffff;color:#0f172a;padding:28px;box-sizing:border-box;font-family:"Sarabun","Noto Sans Thai","Quicksand",system-ui,sans-serif;'
-  );
-  root.id = EXPORT_ROOT_ID;
-  root.style.width = Math.max(1100, 150 + Math.max(periods.length, 1) * 170) + 'px';
+  let root: HTMLElement;
+  let tbody: HTMLElement;
 
-  mk('div', 'font-size:26px;font-weight:800;margin-bottom:4px;', opts.title, root);
-  if (opts.subtitle) mk('div', 'font-size:14px;color:#475569;margin-bottom:16px;', opts.subtitle, root);
-
-  const table = mk('table', 'width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;', undefined, root);
-  const headRow = mk('tr', '', undefined, mk('thead', '', undefined, table));
-  mk('th', 'width:110px;padding:10px 8px;background:#f1f5f9;border:1px solid #e2e8f0;font-size:13px;text-align:center;', th ? 'วัน / คาบ' : 'Day / Period', headRow);
-  periods.forEach((p) => {
-    const c = mk('th', 'padding:8px 6px;background:#f1f5f9;border:1px solid #e2e8f0;text-align:center;', undefined, headRow);
-    mk('div', 'font-size:16px;font-weight:800;color:#be185d;', p, c);
-    mk('div', 'font-size:11px;color:#64748b;font-weight:600;', timeOf[p] || '', c);
-  });
-
-  const tbody = mk('tbody', '', undefined, table);
-  days.forEach((day) => {
-    const tr = mk('tr', '', undefined, tbody);
-    mk('td', 'padding:10px 8px;border:1px solid #e2e8f0;background:#fff7ed;font-weight:800;font-size:14px;text-align:center;vertical-align:middle;', day, tr);
-    periods.forEach((p) => {
-      const td = mk('td', 'padding:6px;border:1px solid #e2e8f0;vertical-align:top;', undefined, tr);
-      items
-        .filter((i) => i.day === day && i.period === p)
-        .forEach((i) => {
-          const [bg, bd] = colorOf(i.teacher);
-          const card = mk('div', 'margin-bottom:6px;padding:6px 8px;border-radius:8px;background:' + bg + ';border-left:4px solid ' + bd + ';', undefined, td);
-          mk('div', 'font-size:13px;font-weight:800;line-height:1.3;word-break:break-word;', [i.subjectCode, i.subject].filter(Boolean).join(' · '), card);
-          const where = [i.classLevel, i.room].filter(Boolean).join(' · ');
-          if (where) mk('div', 'font-size:12px;color:#334155;line-height:1.35;', where, card);
-          if (i.teacher) mk('div', 'font-size:12px;color:#475569;line-height:1.35;word-break:break-word;', i.teacher, card);
-        });
+  if (opts.customRoot) {
+    root = opts.customRoot.root;
+    tbody = opts.customRoot.tbody;
+    root.id = EXPORT_ROOT_ID;
+    root.style.position = 'absolute';
+    root.style.left = '0';
+    root.style.top = '0';
+    root.style.zIndex = '-1';
+    root.style.pointerEvents = 'none';
+  } else {
+    const th = opts.lang === 'th';
+    const periodNum = (p: string) => {
+      const n = parseInt(p, 10);
+      return isNaN(n) ? 999 : n;
+    };
+    const periods = Array.from(new Set(items.map((i) => i.period))).sort((a, b) => periodNum(a) - periodNum(b));
+    const timeOf: Record<string, string> = {};
+    items.forEach((i) => {
+      if (!timeOf[i.period] && i.timeRange) timeOf[i.period] = i.timeRange.replace(/\s+/g, '');
     });
-  });
+    const days = Array.from(new Set(items.map((i) => i.day))).sort((a, b) => dayRank(a) - dayRank(b));
+    const teachers = Array.from(new Set(items.map((i) => i.teacher)));
+    const colorOf = (t: string) => TEACHER_COLORS[teachers.indexOf(t) % TEACHER_COLORS.length];
+
+    root = mk(
+      'div',
+      'position:absolute;left:0;top:0;z-index:-1;pointer-events:none;background:#ffffff;color:#0f172a;padding:28px;box-sizing:border-box;font-family:"Sarabun","Noto Sans Thai","Quicksand",system-ui,sans-serif;'
+    );
+    root.id = EXPORT_ROOT_ID;
+    root.style.width = Math.max(1100, 150 + Math.max(periods.length, 1) * 170) + 'px';
+
+    mk('div', 'font-size:26px;font-weight:800;margin-bottom:4px;', opts.title, root);
+    if (opts.subtitle) mk('div', 'font-size:14px;color:#475569;margin-bottom:16px;', opts.subtitle, root);
+
+    const table = mk('table', 'width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;', undefined, root);
+    const headRow = mk('tr', '', undefined, mk('thead', '', undefined, table));
+    mk('th', 'width:110px;padding:10px 8px;background:#f1f5f9;border:1px solid #e2e8f0;font-size:13px;text-align:center;', th ? 'วัน / คาบ' : 'Day / Period', headRow);
+    periods.forEach((p) => {
+      const c = mk('th', 'padding:8px 6px;background:#f1f5f9;border:1px solid #e2e8f0;text-align:center;', undefined, headRow);
+      mk('div', 'font-size:16px;font-weight:800;color:#be185d;', p, c);
+      mk('div', 'font-size:11px;color:#64748b;font-weight:600;', timeOf[p] || '', c);
+    });
+
+    tbody = mk('tbody', '', undefined, table);
+    days.forEach((day) => {
+      const tr = mk('tr', '', undefined, tbody);
+      mk('td', 'padding:10px 8px;border:1px solid #e2e8f0;background:#fff7ed;font-weight:800;font-size:14px;text-align:center;vertical-align:middle;', day, tr);
+      periods.forEach((p) => {
+        const td = mk('td', 'padding:6px;border:1px solid #e2e8f0;vertical-align:top;', undefined, tr);
+        items
+          .filter((i) => i.day === day && i.period === p)
+          .forEach((i) => {
+            const [bg, bd] = colorOf(i.teacher);
+            const card = mk('div', 'margin-bottom:6px;padding:6px 8px;border-radius:8px;background:' + bg + ';border-left:4px solid ' + bd + ';', undefined, td);
+            mk('div', 'font-size:13px;font-weight:800;line-height:1.3;word-break:break-word;', [i.subjectCode, i.subject].filter(Boolean).join(' · '), card);
+            const where = [i.classLevel, i.room].filter(Boolean).join(' · ');
+            if (where) mk('div', 'font-size:12px;color:#334155;line-height:1.35;', where, card);
+            if (i.teacher) mk('div', 'font-size:12px;color:#475569;line-height:1.35;word-break:break-word;', i.teacher, card);
+          });
+      });
+    });
+  }
 
   document.body.appendChild(root);
   try {
@@ -457,7 +483,7 @@ export async function renderTimetableToCanvas(
     }
     const scale = opts.scale ?? 2;
     const canvas = await captureElementToCanvas(root, {
-      backgroundColor: '#ffffff',
+      backgroundColor: opts.backgroundColor || '#ffffff',
       scale,
       cloneFix: (doc) => {
         const el = doc.getElementById(EXPORT_ROOT_ID);
