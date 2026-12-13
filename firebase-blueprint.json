@@ -60,16 +60,191 @@
       },
       "required": ["swapType", "day1", "period1", "day2", "period2", "tA", "tB", "createdAt"]
     },
-    "sheets_cache": {
-      "title": "Spreadsheet Cache",
-      "description": "Cached database data from Google Sheets.",
+    "semester": {
+      "title": "Semester",
+      "description": "Semester registry document containing sheet IDs and Drive folder ID for each academic term.",
       "type": "object",
       "properties": {
-        "title": { "type": "string" },
-        "values": { "type": "array" },
-        "updatedAt": { "type": "string" }
+        "year": { "type": "integer", "description": "Academic year in Buddhist Era (e.g. 2569)" },
+        "term": { "type": "integer", "description": "Term number (1, 2, or 3)" },
+        "teacherSheetId": { "type": "string", "description": "Google Sheet ID for teacher monitoring" },
+        "studentSheetId": { "type": "string", "description": "Google Sheet ID for student feedback" },
+        "studentGid": { "type": "string", "description": "Optional GID for student feedback sheet" },
+        "scheduleSheetId": { "type": "string", "description": "Google Sheet ID for teaching schedule" },
+        "scheduleGid": { "type": "string", "description": "Optional GID for teaching schedule sheet" },
+        "studentImagesFolderId": { "type": "string", "description": "Optional Google Drive folder ID for student artifacts" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" },
+        "updatedBy": { "type": "string", "description": "Firebase UID of admin who saved the semester" }
       },
-      "required": ["title", "values"]
+      "required": ["year", "term", "teacherSheetId", "studentSheetId", "scheduleSheetId", "updatedAt", "updatedBy"]
+    },
+    "quick_evaluation": {
+      "title": "Quick Evaluation",
+      "description": "In-app classroom evaluation submitted by an admin supervisor.",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "date": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "period": { "type": "string", "maxLength": 16 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classroom": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "evaluatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ratings": { "type": "object", "description": "Map of evaluation criterion name to rating level string" },
+        "avgScore": { "type": "number", "description": "Average score on 1..5 scale" },
+        "comment": { "type": "string", "maxLength": 2000 },
+        "evidenceUrl": { "type": "string", "maxLength": 500 },
+        "syncedToSheet": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "date", "period", "teacherName", "classroom", "subject", "evaluatorName", "ratings", "avgScore", "comment", "syncedToSheet", "createdBy", "createdAt"]
+    },
+    "supervision_plan": {
+      "title": "Supervision Plan",
+      "description": "Planned classroom observation slot linked to a foreign teacher's schedule (admin only).",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "teacherKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetDate": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "day": { "type": "string", "maxLength": 32 },
+        "period": { "type": "string", "maxLength": 16 },
+        "timeSlot": { "type": "string", "maxLength": 40 },
+        "classroom": { "type": "string", "maxLength": 40 },
+        "room": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "supervisorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["planned", "completed", "cancelled"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "teacherKey", "teacherName", "targetDate", "day", "period", "timeSlot", "classroom", "room", "subject", "supervisorName", "notes", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "report_signoff": {
+      "title": "Report Sign-off & Reflection",
+      "description": "Teacher acknowledgement, reflection, and improvement plan recorded in Report Center.",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "teacherKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["acknowledged", "action_planned"] },
+        "reflection": { "type": "string", "maxLength": 2000 },
+        "actionPlan": { "type": "string", "maxLength": 1000 },
+        "signedByUid": { "type": "string", "maxLength": 128 },
+        "signedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "teacherKey", "teacherName", "status", "reflection", "actionPlan", "signedByUid", "signedByName", "createdAt", "updatedAt"]
+    },
+    "teacher_compliance": {
+      "title": "Teacher Compliance & Expiry Record",
+      "description": "Admin-only tracking of foreign teacher passport, Non-B visa, work permit, teaching permit, and contract end dates.",
+      "type": "object",
+      "properties": {
+        "teacherKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nationality": { "type": "string", "maxLength": 60 },
+        "passportExpiry": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "visaExpiry": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "workPermitExpiry": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "teachingPermitExpiry": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "contractEnd": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teacherKey", "teacherName", "nationality", "passportExpiry", "visaExpiry", "workPermitExpiry", "teachingPermitExpiry", "contractEnd", "notes", "updatedBy", "updatedAt"]
+    },
+    "academic_submission": {
+      "title": "Academic Submission Checklist",
+      "description": "Per-semester checklist tracking foreign teacher academic document submissions.",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "teacherKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "syllabus": { "type": "string", "enum": ["pending", "revision", "submitted", "approved"] },
+        "lessonPlan": { "type": "string", "enum": ["pending", "revision", "submitted", "approved"] },
+        "midtermExam": { "type": "string", "enum": ["pending", "revision", "submitted", "approved"] },
+        "finalExam": { "type": "string", "enum": ["pending", "revision", "submitted", "approved"] },
+        "grades": { "type": "string", "enum": ["pending", "revision", "submitted", "approved"] },
+        "teachingLog": { "type": "string", "enum": ["pending", "revision", "submitted", "approved"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "teacherKey", "teacherName", "syllabus", "lessonPlan", "midtermExam", "finalExam", "grades", "teachingLog", "notes", "updatedBy", "updatedAt"]
+    },
+    "substitute_assignment": {
+      "title": "Substitute Teaching Assignment",
+      "description": "Recorded substitute teacher assignment for an absent foreign or Thai teacher's scheduled period.",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "day": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "period": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "timeRange": { "type": "string", "maxLength": 40 },
+        "absentTeacher": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "substituteTeacher": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subjectCode": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "classLevel": { "type": "string", "maxLength": 40 },
+        "room": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["assigned", "completed", "cancelled"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "date", "day", "period", "timeRange", "absentTeacher", "substituteTeacher", "subjectCode", "subject", "classLevel", "room", "reason", "notes", "status", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "monthly_work_log": {
+      "title": "Monthly Foreign Teacher Work Log",
+      "description": "Monthly daily work report (Mon-Fri and special duties) with submitter and 3 certifier names.",
+      "type": "object",
+      "properties": {
+        "semesterId": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[1-9]$" },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "teacherKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "submitterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "position": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "submitted", "verified"] },
+        "entries": { "type": "array", "description": "Bounded list (max 45) of daily work log rows" },
+        "certifier1Name": { "type": "string", "maxLength": 120 },
+        "certifier1Role": { "type": "string", "maxLength": 120 },
+        "certifier2Name": { "type": "string", "maxLength": 120 },
+        "certifier2Role": { "type": "string", "maxLength": 120 },
+        "certifier3Name": { "type": "string", "maxLength": 120 },
+        "certifier3Role": { "type": "string", "maxLength": 120 },
+        "externalDocUrl": { "type": "string", "maxLength": 500, "pattern": "^(|https://[^ ]+)$", "description": "Optional teacher Google Sheet / Docs / Form link for this monthly log" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterId", "monthKey", "teacherKey", "teacherName", "submitterName", "position", "status", "entries", "certifier1Name", "certifier1Role", "certifier2Name", "certifier2Role", "certifier3Name", "certifier3Role", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "worklog_setting": {
+      "title": "Monthly Work Log Shared Link Settings",
+      "description": "Shared department Google Sheet / Docs / Form URL for Monthly Work Log, managed by admins.",
+      "type": "object",
+      "properties": {
+        "sharedDocUrl": { "type": "string", "maxLength": 500, "pattern": "^(|https://[^ ]+)$" },
+        "sharedDocLabel": { "type": "string", "maxLength": 120 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sharedDocUrl", "sharedDocLabel", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -89,9 +264,41 @@
       "schema": "schedule_swap",
       "description": "Collection of real-time schedule swaps across teachers and periods."
     },
-    "sheets_cache/{cacheId}": {
-      "schema": "sheets_cache",
-      "description": "Firestore backup cache of the Google Sheets data."
+    "semesters/{semesterId}": {
+      "schema": "semester",
+      "description": "Registry of school semesters, managed by admins."
+    },
+    "quick_evaluations/{evalId}": {
+      "schema": "quick_evaluation",
+      "description": "Admin-only in-app classroom evaluation records."
+    },
+    "supervision_plans/{planId}": {
+      "schema": "supervision_plan",
+      "description": "Admin-only planned classroom supervision slots."
+    },
+    "report_signoffs/{signoffId}": {
+      "schema": "report_signoff",
+      "description": "Teacher feedback, reflection, and report sign-off records in Report Center."
+    },
+    "teacher_compliance/{compId}": {
+      "schema": "teacher_compliance",
+      "description": "Admin-only passport, visa, work permit, teaching permit, and contract expiry records."
+    },
+    "academic_submissions/{subId}": {
+      "schema": "academic_submission",
+      "description": "Per-semester academic document submission checklist for foreign teachers."
+    },
+    "substitute_assignments/{assignId}": {
+      "schema": "substitute_assignment",
+      "description": "Substitute teaching assignments and history for both foreign and Thai teachers."
+    },
+    "monthly_work_logs/{logId}": {
+      "schema": "monthly_work_log",
+      "description": "Monthly daily work reports for foreign teachers with 3 certifiers and optional external Google Sheet/Docs link."
+    },
+    "worklog_settings/{settingId}": {
+      "schema": "worklog_setting",
+      "description": "Shared department Google Sheet/Docs/Form link settings for Monthly Work Log (default doc)."
     }
   }
 }

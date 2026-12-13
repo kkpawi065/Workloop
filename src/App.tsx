@@ -1,15 +1,57 @@
-import { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
+import { useState, useEffect, useId } from 'react';
+import { motion, MotionConfig } from 'motion/react';
 import { User } from 'firebase/auth';
-import { initAuth, googleSignIn, anonymousSignIn } from './lib/firebase';
+import { initAuth, googleSignIn } from './lib/firebase';
 import Dashboard from './components/Dashboard';
+import ExportPreviewModal from './components/ExportPreviewModal';
 import MascotIllustration from './components/MascotIllustration';
 import FloatingBubbles from './components/FloatingBubbles';
 // @ts-ignore
 import mascotImage from './mascot.jpg';
 import { cn } from './lib/utils';
-import { FileSpreadsheet, LogIn, ShieldCheck, Activity, Globe, Sun, Moon } from 'lucide-react';
+import { Sun, Moon, ArrowRight } from 'lucide-react';
 import { translations, Language } from './constants/translations';
+import WorkLoopLoader from './components/WorkLoopLoader';
+
+function MonoGoogleMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className || 'w-4 h-4 shrink-0'} fill="currentColor" aria-hidden="true">
+      <path d="M21.8 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.51zM12 22.2c2.76 0 5.07-.91 6.76-2.46l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.91-1.8-5.72-4.21H2.87v2.64A10.2 10.2 0 0 0 12 22.2zM6.28 13.95a6.12 6.12 0 0 1 0-3.9V7.41H2.87a10.2 10.2 0 0 0 0 9.18l3.41-2.64zM12 5.84c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.79 14.75 1.8 12 1.8a10.2 10.2 0 0 0-9.13 5.61l3.41 2.64C7.09 7.64 9.34 5.84 12 5.84z" />
+    </svg>
+  );
+}
+
+/** Refined monochrome WorkLoop mark (loop arrow + check) matching inline text stroke weight. */
+function MonoWorkLoopMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="20 18 80 80" className={className || 'w-3.5 h-3.5 shrink-0'} fill="none" aria-hidden="true">
+      <path d="M87.2 47.3A30 30 0 1 1 62.6 30.1" stroke="currentColor" strokeWidth="6.5" strokeLinecap="round" />
+      <path d="M61.5 22L74.5 31.2L61.5 40Z" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M47.5 61.5L56 70L73 51.5" stroke="currentColor" strokeWidth="6.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** WorkLoop logo: a loop arrow (recurring monitoring) around a check mark (work done). */
+function WorkLoopLogo({ className }: { className?: string }) {
+  const gid = 'wl-logo-' + useId().replace(/[^a-zA-Z0-9]/g, '');
+  const cid = gid + '-clip';
+  return (
+    <svg viewBox="0 0 120 120" className={'wl-logo ' + (className || '')} role="img" aria-label="WorkLoop">
+      <defs>
+        <linearGradient id={gid} x1="14" y1="8" x2="106" y2="112" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#c084fc" />
+          <stop offset="1" stopColor="#f472b6" />
+        </linearGradient>
+        <clipPath id={cid}><rect width="120" height="120" rx="30" /></clipPath>
+      </defs>
+      <rect width="120" height="120" rx="30" fill={`url(#${gid})`} />
+      <path d="M87.2 47.3A30 30 0 1 1 62.6 30.1" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" />
+      <path d="M61.5 21.5L75 31.2L61.5 40.5Z" fill="#fff" stroke="#fff" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M47.5 61.5L56 70L73 51.5" fill="none" stroke="#fff" strokeWidth="8.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -44,17 +86,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // Check local storage or system preference
-    const savedTheme = localStorage.getItem('workloop_theme') as 'light' | 'dark';
-    if (savedTheme) {
-      setTheme(savedTheme);
-    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      setTheme('dark');
-    }
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem('workloop_theme', theme);
     if (theme === 'dark') {
       document.documentElement.classList.add('dark');
     } else {
@@ -70,6 +101,8 @@ export default function App() {
         setLoading(false);
       },
       () => {
+        setUser(null);
+        setToken(null);
         setLoading(false);
       }
     );
@@ -87,28 +120,16 @@ export default function App() {
       }
     } catch (err: any) {
       console.error(err);
-      setError('Failed to sign in. Please try again.');
+      if (err?.message === 'SCHOOL_DOMAIN_ONLY' || err?.code === 'auth/school-domain-only') {
+        setError(lang === 'th' ? 'กรุณาเข้าสู่ระบบด้วยอีเมลโรงเรียน @cp.ac.th หรืออีเมลที่ได้รับอนุญาตเท่านั้น' : 'Please sign in with your school account (@cp.ac.th) or an authorised account only.');
+      } else {
+        setError(lang === 'th' ? 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง' : 'Failed to sign in. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleGuestLogin = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const result = await anonymousSignIn();
-      if (result) {
-        setUser(result.user);
-        setToken(result.accessToken);
-      }
-    } catch (err: any) {
-      console.error(err);
-      setError('Failed to sign in as guest. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const toggleTheme = () => {
     setTheme(prev => prev === 'light' ? 'dark' : 'light');
@@ -189,263 +210,278 @@ export default function App() {
   const blobStyles = getBlobStyles();
   const greetingText = lang === 'th' ? NEUTRAL_GREETINGS[greetingIndex].th : NEUTRAL_GREETINGS[greetingIndex].en;
 
-  if (showSplash) {
+  const busy = showSplash || loading;
+
+  if (!showSplash && user && token) {
     return (
-      <div className={cn(
-        "h-screen w-full flex flex-col items-center justify-center font-sans relative overflow-hidden transition-colors duration-1000",
-        theme === 'dark' ? "bg-slate-950 text-white" : "bg-gradient-to-tr from-pink-50 via-purple-50 to-indigo-50 text-slate-900"
-      )}>
-        {/* Soft elegant glowing dots in the background */}
-        <div className="absolute top-1/4 left-1/4 w-[400px] h-[400px] rounded-full bg-purple-500/10 blur-[120px] animate-pulse animate-duration-1000" />
-        <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] rounded-full bg-pink-500/10 blur-[120px]" />
-
-        <div className="relative z-10 flex flex-col items-center text-center px-10">
-          
-          {/* Main Logo Emblem - elegant floating up style motion */}
-          <motion.div
-            initial={{ opacity: 0, y: 55, scale: 0.8, rotate: -8 }}
-            animate={{ opacity: 1, y: 0, scale: 1, rotate: 3 }}
-            transition={{ 
-              duration: 1.5, 
-              ease: [0.16, 1, 0.3, 1], // premium custom ease-out
-              delay: 0.2
-            }}
-            className={cn(
-              "w-24 h-24 sm:w-28 sm:h-28 rounded-[2.5rem] flex items-center justify-center mb-8 shadow-2xl relative",
-              theme === 'dark'
-                ? "bg-gradient-to-br from-slate-805 to-slate-950 border border-slate-850 shadow-purple-500/15"
-                : "bg-gradient-to-br from-purple-400 to-indigo-505 border border-white shadow-purple-500/25"
-            )}
-          >
-            <FileSpreadsheet className="w-12 h-12 sm:w-14 sm:h-14 text-white -rotate-3" />
-          </motion.div>
-
-          {/* Staggered text animations */}
-          <motion.h1
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.7 }}
-            className={cn(
-              "text-3xl sm:text-5xl font-black tracking-tight mb-2.5",
-              theme === 'dark' 
-                ? "text-white" 
-                : "text-purple-900"
-            )}
-          >
-            {t.appName || 'Workloop'}
-          </motion.h1>
-
-          <motion.p
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 1.0 }}
-            className={cn(
-              "text-[10px] sm:text-xs font-black uppercase tracking-[0.25em] mb-8",
-              theme === 'dark' ? "text-slate-500" : "text-purple-400"
-            )}
-          >
-            {lang === 'th' ? "กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ" : "Department of Foreign Languages"}
-          </motion.p>
-
-          {/* Sizable progress status elements */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.6, delay: 1.5 }}
-            className={`flex items-center gap-3 p-2.5 px-4.5 rounded-full border shadow-3xs ${
-              theme === 'dark' ? "bg-slate-900/40 border-slate-800" : "bg-white border-purple-100"
-            }`}
-          >
-            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-xs shadow-emerald-500/50" />
-            <span className={cn(
-              "text-[9.5px] font-black uppercase tracking-widest font-mono",
-              theme === 'dark' ? "text-slate-400" : "text-purple-950/60"
-            )}>
-              {lang === 'th' ? "กำลังเชื่อมต่อคลาวด์ออฟไลน์..." : "PROVISIONING OFFLINE CACHE..."}
-            </span>
-          </motion.div>
-
-        </div>
-      </div>
+      <MotionConfig reducedMotion="user">
+        <Dashboard accessToken={token} user={user} lang={lang} setLang={setLang} theme={theme} setTheme={setTheme} />
+        <ExportPreviewModal lang={lang} />
+      </MotionConfig>
     );
   }
 
-  if (loading && !user) {
+  if (busy) {
     return (
-      <div className={cn("h-screen w-full flex items-center justify-center font-sans relative overflow-hidden transition-colors duration-500 bg-transparent text-white")}>
-        <div className="absolute top-1/4 left-1/4 w-80 h-80 rounded-full bg-purple-500/10 blur-3xl animate-pulse" />
-        <div className="absolute bottom-1/4 right-1/4 w-80 h-80 rounded-full bg-pink-500/10 blur-3xl" />
-
-        <div className="relative z-10 flex flex-col items-center bg-slate-950/50 backdrop-blur-md py-6 px-10 rounded-[2rem] border border-white/10 shadow-2xl">
-          <p className="text-sm font-black tracking-widest uppercase mb-3 text-[#bf2aa6] dark:text-pink-400">{t.appName}</p>
-          <div className="flex gap-2 items-center justify-center">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#bf2aa6] dark:bg-pink-400 animate-bounce" style={{ animationDelay: '0s' }} />
-            <span className="w-2.5 h-2.5 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '0.15s' }} />
-            <span className="w-2.5 h-2.5 rounded-full bg-slate-300 animate-bounce" style={{ animationDelay: '0.3s' }} />
-          </div>
-        </div>
-      </div>
+      <MotionConfig reducedMotion="user">
+        <WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />
+      </MotionConfig>
     );
   }
 
-  if (user && token) {
-    return <Dashboard accessToken={token} user={user} lang={lang} setLang={setLang} theme={theme} setTheme={setTheme} />;
-  }
+  const dark = theme === 'dark';
+  const th = lang === 'th';
 
   return (
-    <div className={cn("h-screen w-full flex items-center justify-center font-sans relative overflow-hidden transition-colors duration-500 bg-transparent", 
-      theme === 'dark' ? "text-white" : "text-slate-900"
-    )}>
-      {/* Background patterns */}
-      <div className="absolute inset-0 z-0 opacity-40 pointer-events-none">
-        <div className="absolute top-0 left-0 w-full h-full" style={{ backgroundImage: theme === 'dark' ? 'radial-gradient(#1e293b 1px, transparent 1px)' : 'radial-gradient(#bce8df 1px, transparent 1px)', backgroundSize: '32px 32px' }} />
-      </div>
+    <MotionConfig reducedMotion="user">
+      <div
+        className={cn(
+          'relative h-screen w-full flex items-center justify-center p-6 overflow-hidden font-sans bg-transparent transition-colors duration-500',
+          dark ? 'text-white' : 'text-slate-900'
+        )}
+      >
+        {/* Signature pastel ambient glow */}
+        <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+          <div
+            className="absolute -top-20 -left-12 w-80 h-80 rounded-full"
+            style={{ background: '#f9a8d4', opacity: dark ? 0.16 : 0.48, filter: 'blur(70px)' }}
+          />
+          <div
+            className="absolute top-1/3 -right-16 w-88 h-88 rounded-full"
+            style={{ background: '#a78bfa', opacity: dark ? 0.18 : 0.4, filter: 'blur(80px)' }}
+          />
+          <div
+            className="absolute -bottom-24 left-1/4 w-80 h-80 rounded-full"
+            style={{ background: '#93c5fd', opacity: dark ? 0.14 : 0.45, filter: 'blur(70px)' }}
+          />
+        </div>
 
-      <FloatingBubbles theme={theme} />
-
-      <div className={cn("absolute top-20 right-20 w-80 h-80 rounded-full blur-3xl pointer-events-none transition-all duration-1000", blobStyles.blob1)} />
-      <div className={cn("absolute bottom-20 left-20 w-80 h-80 rounded-full blur-3xl pointer-events-none transition-all duration-1000", blobStyles.blob2)} />
-
-      <div className="w-full max-w-lg h-full flex items-center justify-center p-6 relative overflow-y-auto">
-        <motion.div 
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className={cn(
-            "w-full p-8 sm:p-12 backdrop-blur-md rounded-[3rem] shadow-2xl relative z-10 text-center transition-all duration-500",
-            theme === 'dark' 
-              ? "bg-slate-900/80 border border-slate-800 shadow-purple-500/5" 
-              : "bg-white/80 border border-white shadow-purple-500/5"
-          )}
+        {/* Desktop: Frameless Horizontal Lockup (unchanged) */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="relative z-10 hidden sm:grid w-full max-w-[820px] grid-cols-[1fr_auto_1fr] items-center gap-10"
         >
-          <div className="flex flex-col items-center mb-6">
-            {/* Elegant Logo Design */}
-            <div className={cn(
-              "w-20 h-20 rounded-[2rem] flex items-center justify-center mb-8 shadow-xl rotate-3 transition-colors",
-              theme === 'dark' 
-                ? "bg-gradient-to-br from-slate-700 to-slate-800 shadow-black/40" 
-                : "bg-gradient-to-br from-purple-300 to-purple-400 shadow-purple-500/20"
-            )}>
-              <FileSpreadsheet className="w-10 h-10 text-white -rotate-3" />
+          {/* Left Brand Identity */}
+          <div className="flex flex-row items-center justify-end gap-4 text-left">
+            <div
+              className={cn(
+                'w-[60px] h-[60px] rounded-[16px] shadow-lg shrink-0',
+                dark ? 'shadow-black/45' : 'shadow-purple-500/20'
+              )}
+            >
+              <WorkLoopLogo className="w-full h-full" />
             </div>
-
-            <h1 className={cn("text-3xl sm:text-4xl font-black tracking-tight mb-1 transition-colors", theme === 'dark' ? "text-white" : "text-purple-900")}>
-              {t.appName}
-            </h1>
-            <p className={cn("text-[5.4px] sm:text-[6px] font-bold tracking-tight mb-4 transition-colors", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ</p>
-
-            <div className={cn(
-              "flex items-center gap-2 px-4 py-1.5 rounded-full border transition-colors",
-              theme === 'dark' ? "bg-slate-800 border-slate-700" : "bg-emerald-100/50 border-emerald-200/50"
-            )}>
-              <div className={cn("w-2 h-2 rounded-full animate-pulse", theme === 'dark' ? "bg-green-400" : "bg-emerald-500")} />
-              <span className={cn("text-[10px] font-bold uppercase tracking-widest transition-colors", theme === 'dark' ? "text-slate-400" : "text-emerald-700")}>
-                {t.enterpriseReady}
-              </span>
+            <div className="flex flex-col justify-center">
+              <h1
+                aria-label={t.appName}
+                className={cn(
+                  'inline-flex items-baseline justify-start text-[2.1rem] font-medium tracking-tight leading-none whitespace-nowrap select-none',
+                  dark ? 'text-white' : 'text-purple-900'
+                )}
+              >
+                {Array.from(String(t.appName)).map((ch, i) =>
+                  ch === 'o' && i >= 4 ? (
+                    <span key={i} aria-hidden="true" className="wl-mini-eye" />
+                  ) : (
+                    <span key={i} aria-hidden="true">
+                      {ch}
+                    </span>
+                  )
+                )}
+              </h1>
+              <p
+                className={cn(
+                  'mt-2 text-[13px] font-medium leading-none whitespace-nowrap',
+                  dark ? 'text-purple-200/60' : 'text-purple-900/55'
+                )}
+              >
+                {th ? 'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ' : 'Foreign Languages Department'}
+              </p>
             </div>
           </div>
 
-          <p 
-            className={cn("text-[7px] leading-relaxed mb-10 font-bold italic transition-colors", theme === 'dark' ? "text-slate-400" : "text-slate-500")}
-            style={{ wordBreak: 'keep-all', overflowWrap: 'break-word' }}
-          >
-            {t.loginSub}
-          </p>
-
-          {error && (
-            <div className="mb-6 p-4 bg-red-500/10 border border-red-500/20 text-red-500 text-xs font-bold rounded-2xl animate-shake">
-              {error}
-            </div>
-          )}
-
-          <button
-            onClick={handleLogin}
+          {/* Center Vertical Divider */}
+          <div
             className={cn(
-              "w-full group relative flex items-center justify-center gap-4 py-5 px-8 rounded-full overflow-hidden shadow-xl transition-all hover:scale-[1.02] active:scale-[0.98]",
-              theme === 'dark' 
-                ? "bg-white text-slate-900 hover:bg-slate-100 shadow-white/5" 
-                : "bg-purple-500 text-white shadow-purple-500/20"
+              'w-px h-14 mx-auto shrink-0',
+              dark ? 'bg-white/18' : 'bg-purple-900/18'
             )}
-          >
-            {theme !== 'dark' && <div className="absolute inset-0 bg-purple-600 translate-y-full group-hover:translate-y-0 transition-transform duration-300" />}
-            <LogIn className="w-5 h-5 relative z-10" />
-            <span className="text-sm font-black relative z-10 tracking-widest uppercase">{t.loginTitle}</span>
-          </button>
+          />
 
-          <button
-            onClick={handleGuestLogin}
-            className={cn(
-              "w-full group relative flex items-center justify-center gap-4 py-4 px-8 mt-4 rounded-full overflow-hidden border transition-all hover:scale-[1.02] active:scale-[0.98]",
-              theme === 'dark' 
-                ? "bg-slate-800 border-slate-700/50 text-slate-300 hover:bg-slate-700 hover:text-white" 
-                : "bg-purple-50 border-purple-100 text-purple-700 hover:bg-purple-100/50"
-            )}
-          >
-            <Globe className="w-5 h-5" />
-            <span className="text-sm font-black tracking-widest uppercase">{t.guestLogin}</span>
-          </button>
+          {/* Right Sign-In Action */}
+          <div className="flex justify-start">
+            <div className="flex flex-col items-start text-left">
+              {error && (
+                <div
+                  role="alert"
+                  className={cn(
+                    'mb-4 px-4 py-3 rounded-xl text-xs font-semibold leading-relaxed border text-left max-w-[280px]',
+                    dark
+                      ? 'bg-[#2a121b] border-rose-500/30 text-rose-200'
+                      : 'bg-[#fff1f2] border-rose-200 text-rose-700'
+                  )}
+                >
+                  {error}
+                </div>
+              )}
 
-          <div className={cn(
-            "mt-12 pt-8 border-t flex items-center justify-center gap-6 opacity-40 transition-colors",
-            theme === 'dark' ? "border-slate-800" : "border-slate-100 text-slate-900"
-          )}>
-            <div className="flex items-center gap-1">
-              <ShieldCheck className="w-4 h-4" />
-              <span className="text-[9px] font-bold uppercase tracking-tighter">OAuth 2.0 Secure</span>
-            </div>
-            <div className="flex items-center gap-1">
-              <Activity className="w-4 h-4" />
-              <span className="text-[9px] font-bold uppercase tracking-tighter">Live Monitor</span>
+              <button
+                type="button"
+                onClick={handleLogin}
+                className={cn(
+                  'group inline-flex items-center justify-start gap-2.5 px-3 -ml-3 py-2 rounded-xl font-semibold text-[1.05rem] leading-none transition-all duration-200 cursor-pointer active:scale-[0.98] whitespace-nowrap',
+                  dark
+                    ? 'bg-transparent hover:bg-white/[0.08] text-white'
+                    : 'bg-transparent hover:bg-white/40 text-purple-900'
+                )}
+              >
+                <MonoGoogleMark className="w-[16px] h-[16px] opacity-80 group-hover:opacity-100 transition-opacity" />
+                <span>{t.loginTitle}</span>
+                <ArrowRight className="w-4 h-4 opacity-55 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
+              </button>
+
+              <p
+                className={cn(
+                  'mt-2 text-[13px] font-medium leading-none whitespace-nowrap',
+                  dark ? 'text-purple-200/60' : 'text-purple-900/55'
+                )}
+              >
+                {th ? 'เฉพาะบัญชี @cp.ac.th หรือบัญชีที่ได้รับอนุญาต' : 'For @cp.ac.th & authorised accounts'}
+              </p>
             </div>
           </div>
         </motion.div>
-      </div>
 
-      {/* Bottom control bar overlays (for language and theme switchers relative to viewport) */}
-      <div className="absolute top-2 right-2 sm:top-6 sm:right-6 z-20 flex gap-1.5 sm:gap-4 items-center">
-        <div className="flex gap-1 sm:gap-2 p-0.5 sm:p-1 bg-white/10 backdrop-blur-md rounded-full border border-white/20">
-          <button 
-            onClick={() => setLang('en')}
-            className={cn(
-              "px-2 py-1 sm:px-4 sm:py-2 text-[7px] sm:text-[10px] font-black rounded-full transition-all uppercase tracking-widest",
-              lang === 'en' 
-                ? (theme === 'dark' ? "bg-white text-slate-950 shadow-lg" : "bg-purple-500 text-white shadow-lg shadow-purple-200") 
-                : (theme === 'dark' ? "text-white/40 hover:text-white" : "text-purple-300 hover:bg-purple-50/50")
-            )}
-          >
-            EN
-          </button>
-          <button 
-            onClick={() => setLang('th')}
-            className={cn(
-              "px-2 py-1 sm:px-4 sm:py-2 text-[7px] sm:text-[10px] font-black rounded-full transition-all uppercase tracking-widest",
-              lang === 'th' 
-                ? (theme === 'dark' ? "bg-white text-slate-950 shadow-lg" : "bg-purple-500 text-white shadow-lg shadow-purple-200") 
-                : (theme === 'dark' ? "text-white/40 hover:text-white" : "text-purple-300 hover:bg-purple-50/50")
-            )}
-          >
-            TH
-          </button>
-        </div>
-
-        <button 
-          onClick={toggleTheme}
-          className={cn(
-            "p-1.5 sm:p-3 rounded-lg sm:rounded-2xl border transition-all duration-300 hover:scale-110 active:scale-95 flex items-center justify-center",
-            theme === 'dark' 
-              ? "bg-slate-800 border-slate-700 text-yellow-400 shadow-lg shadow-yellow-500/10" 
-              : "bg-white border-purple-100 text-purple-600 shadow-lg shadow-purple-500/5 hover:bg-purple-50"
-          )}
+        {/* Mobile (< sm): Pure Type-First Minimal */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="relative z-10 sm:hidden w-full h-full flex flex-col justify-between items-center text-center pt-16 pb-10 px-2"
         >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-5 sm:h-5" /> : <Moon className="w-3.5 h-3.5 sm:w-5 sm:h-5" />}
-        </button>
-      </div>
+          <div className="flex-1 w-full max-w-[280px] px-1 flex flex-col items-start justify-center text-left">
+            <h1
+              aria-label={t.appName}
+              className={cn(
+                'inline-flex items-baseline text-[2.7rem] font-medium tracking-tight leading-none whitespace-nowrap select-none',
+                dark ? 'text-white' : 'text-purple-900'
+              )}
+            >
+              {Array.from(String(t.appName)).map((ch, i) =>
+                ch === 'o' && i >= 4 ? (
+                  <span key={i} aria-hidden="true" className="wl-mini-eye" />
+                ) : (
+                  <span key={i} aria-hidden="true">{ch}</span>
+                )
+              )}
+            </h1>
+            <div className={cn('mt-3.5 inline-flex items-center gap-1.5', dark ? 'text-purple-200/60' : 'text-purple-900/55')}>
+              <MonoWorkLoopMark className="w-[14px] h-[14px] shrink-0" />
+              <p className="text-[11.5px] font-medium leading-none whitespace-nowrap">
+                {th ? 'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ' : 'Foreign Languages Department'}
+              </p>
+            </div>
+          </div>
 
-      {/* Decorative corner lines (subtle, visible under light theme style) */}
-      <div className={cn("absolute bottom-12 right-12 flex flex-col gap-1 transition-opacity", theme === 'dark' ? "opacity-10 grayscale invert" : "opacity-20")}>
-        <div className="w-8 h-[2px] bg-slate-900" />
-        <div className="w-12 h-[2px] bg-slate-900" />
-        <div className="w-4 h-[2px] bg-slate-900" />
+          <div className="w-full max-w-[280px] flex flex-col items-start text-left">
+            {error && (
+              <div role="alert" className={cn('mb-4 w-full px-4 py-3 rounded-xl text-xs font-semibold border text-left', dark ? 'bg-[#2a121b] border-rose-500/30 text-rose-200' : 'bg-[#fff1f2] border-rose-200 text-rose-700')}>
+                {error}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleLogin}
+              className={cn(
+                'group w-full min-h-[48px] px-1 border-b font-semibold text-base flex items-center justify-between gap-3 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap',
+                dark
+                  ? 'border-white/25 hover:border-white/60 text-white'
+                  : 'border-purple-900/25 hover:border-purple-900/60 text-purple-900'
+              )}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <MonoGoogleMark className="w-[16px] h-[16px] opacity-85" />
+                <span>{t.loginTitle}</span>
+              </span>
+              <ArrowRight className="w-4 h-4 opacity-60 group-hover:translate-x-1 transition-transform" />
+            </button>
+            <p className={cn('mt-3 px-1 text-[11.5px] font-medium leading-none whitespace-nowrap text-left', dark ? 'text-purple-200/60' : 'text-purple-900/55')}>
+              {th ? 'เฉพาะบัญชี @cp.ac.th หรือบัญชีที่ได้รับอนุญาต' : 'For @cp.ac.th & authorised accounts'}
+            </p>
+          </div>
+        </motion.div>
+
+        {/* Top-right language and theme switchers */}
+        <div className="fixed top-3 right-3 sm:top-6 sm:right-6 z-30 flex gap-1.5 sm:gap-3 items-center">
+          <div className="flex gap-1 p-0.5 sm:p-1 bg-white/15 backdrop-blur-md rounded-full border border-white/25">
+            <button
+              type="button"
+              onClick={() => setLang('en')}
+              className={cn(
+                'min-w-[2rem] sm:min-w-[3rem] px-2 py-1 sm:px-3.5 sm:py-1.5 text-[9px] sm:text-[10px] font-black rounded-full transition-all uppercase tracking-widest flex items-center justify-center cursor-pointer',
+                lang === 'en'
+                  ? theme === 'dark'
+                    ? 'bg-purple-200 text-purple-900 shadow-sm'
+                    : 'bg-purple-200 text-purple-800 shadow-sm'
+                  : theme === 'dark'
+                    ? 'text-white/70 hover:text-white'
+                    : 'text-purple-700/75 hover:bg-white/40'
+              )}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => setLang('th')}
+              className={cn(
+                'min-w-[2rem] sm:min-w-[3rem] px-2 py-1 sm:px-3.5 sm:py-1.5 text-[9px] sm:text-[10px] font-black rounded-full transition-all uppercase tracking-widest flex items-center justify-center cursor-pointer',
+                lang === 'th'
+                  ? theme === 'dark'
+                    ? 'bg-purple-200 text-purple-900 shadow-sm'
+                    : 'bg-purple-200 text-purple-800 shadow-sm'
+                  : theme === 'dark'
+                    ? 'text-white/70 hover:text-white'
+                    : 'text-purple-700/75 hover:bg-white/40'
+              )}
+            >
+              TH
+            </button>
+          </div>
+
+          <div className="flex gap-1 p-0.5 sm:p-1 bg-white/15 backdrop-blur-md rounded-full border border-white/25">
+            <button
+              type="button"
+              onClick={() => theme !== 'light' && toggleTheme()}
+              aria-label="Light mode"
+              aria-pressed={theme === 'light'}
+              className={cn(
+                'min-w-[2rem] sm:min-w-[2.75rem] px-2 py-1 sm:px-3 sm:py-1.5 rounded-full transition-all flex items-center justify-center cursor-pointer',
+                theme === 'light'
+                  ? 'bg-purple-200 text-purple-800 shadow-sm'
+                  : 'text-white/70 hover:text-white'
+              )}
+            >
+              <Sun className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => theme !== 'dark' && toggleTheme()}
+              aria-label="Dark mode"
+              aria-pressed={theme === 'dark'}
+              className={cn(
+                'min-w-[2rem] sm:min-w-[2.75rem] px-2 py-1 sm:px-3 sm:py-1.5 rounded-full transition-all flex items-center justify-center cursor-pointer',
+                theme === 'dark'
+                  ? 'bg-purple-200 text-purple-900 shadow-sm'
+                  : 'text-purple-700/75 hover:bg-white/40'
+              )}
+            >
+              <Moon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

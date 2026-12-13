@@ -198,7 +198,7 @@ export default function CandyScrollbarPlayground({ theme, lang }: CandyScrollbar
             onClick={() => setApplyGlobally(!applyGlobally)}
             className={`px-3 py-1.5 rounded-xl transition-all uppercase tracking-wider ${
               applyGlobally 
-                ? 'bg-gradient-to-r from-pink-400 to-purple-500 text-white shadow-xs' 
+                ? 'bg-purple-600 text-white shadow-xs' 
                 : (theme === 'dark' ? 'bg-slate-800 text-slate-500 hover:text-slate-400' : 'bg-slate-100 text-slate-400 hover:text-slate-600')
             }`}
           >
@@ -374,7 +374,7 @@ export default function CandyScrollbarPlayground({ theme, lang }: CandyScrollbar
                     onClick={() => setRadius(r)}
                     className={`py-2 rounded-xl border transition-all text-center ${
                       radius === r
-                        ? 'bg-gradient-to-r from-pink-400 to-purple-500 border-transparent text-white shadow-xs'
+                        ? 'bg-purple-600 border-transparent text-white shadow-xs'
                         : (theme === 'dark' ? 'bg-slate-950/60 border-slate-800 text-slate-500 hover:text-slate-400' : 'bg-slate-50/60 border-purple-100 text-purple-800 hover:bg-purple-100/30')
                     }`}
                   >
@@ -431,7 +431,7 @@ export default function CandyScrollbarPlayground({ theme, lang }: CandyScrollbar
                     onClick={() => setActivePreviewType(t)}
                     className={`px-3 py-1.5 rounded-lg text-[9.5px] font-black uppercase tracking-wide transition-all ${
                       activePreviewType === t
-                        ? 'bg-gradient-to-r from-pink-400 to-purple-500 text-white shadow-xs'
+                        ? 'bg-purple-600 text-white shadow-xs'
                         : 'text-slate-400 dark:text-slate-550 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
@@ -621,7 +621,7 @@ export default function CandyScrollbarPlayground({ theme, lang }: CandyScrollbar
                 {/* Copy button */}
                 <button
                   onClick={handleCopyCode}
-                  className="px-4.5 py-2.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md hover:shadow-lg active:scale-95 hover:scale-105 transition-all"
+                  className="px-4.5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md hover:shadow-lg active:scale-95 hover:scale-105 transition-all"
                 >
                   {copied ? (
                     <>

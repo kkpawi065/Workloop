@@ -2,12 +2,21 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Bot, Send, Trash2, Sparkles, User, HelpCircle, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
+import { getAuthHeaders } from '../lib/firebase';
 
 interface Message {
   id: string;
   role: 'user' | 'model';
   text: string;
   timestamp: Date;
+}
+
+export interface ChatbotSemesterInfo {
+  id: string;
+  label: string;
+  teacherSheetId: string;
+  studentSheetId: string;
+  studentGid?: string;
 }
 
 interface AIChatbotProps {
@@ -17,13 +26,33 @@ interface AIChatbotProps {
   studentData?: any;
   scheduleData?: any;
   news?: any[];
+  semester?: ChatbotSemesterInfo;
+  semesterLabel?: string;
+  semesterId?: string;
 }
 
-export default function AIChatbot({ theme, lang, teacherData, studentData, scheduleData, news }: AIChatbotProps) {
+export default function AIChatbot({
+  theme,
+  lang,
+  teacherData,
+  studentData,
+  scheduleData,
+  news,
+  semester,
+  semesterLabel,
+  semesterId
+}: AIChatbotProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMsg, setInputMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const activeSemesterId = semester?.id || semesterId;
+
+  // Reset conversation when semester changes
+  useEffect(() => {
+    setMessages([]);
+  }, [activeSemesterId]);
 
   // Auto-scroll to bottom on new messages using primitive values in dependencies
   useEffect(() => {
@@ -40,7 +69,7 @@ export default function AIChatbot({ theme, lang, teacherData, studentData, sched
     { text: '💡 ขอแนวทางจัดการห้องเรียนให้ตื่นตัว', query: 'ต้องการเทคนิคจัดการห้องเรียนไทย 5 วิธีที่น่าสนใจในการดึงผู้เรียนให้ตื่นเต้นและมีส่วนร่วม' },
   ] : [
     { text: '📋 Check Monitoring & Feedback Data', query: 'Please analyse and summarise the feedback and improvement points for foreign teachers from current student evaluations.' },
-    { text: '📊 Analyse my teaching metrics', query: 'Analyse my student evaluation stats and qualitative feedback highlight of points to improve.' },
+    { text: '📊 Analyse my teaching metrics', query: 'Analyze my student evaluation stats and qualitative feedback highlight of points to improve.' },
     { text: '📅 Check my schedules summary', query: 'Check my schedule and give me a sweet overview of my teaching table.' },
     { text: '💡 Tips to engage passive classrooms', query: 'Give me 5 actionable, fun tips for engaging Thai students in bilingual classes.' },
   ];
@@ -97,26 +126,53 @@ I am here to help you analyze schedules, student evaluations, and school teachin
 
       // Prepare context structure to feed the AI chatbot with real school data
       const contextData = {
+        semester: semesterLabel || null,
         teacherEvaluation: teacherData || null,
         studentEvaluation: studentData || null,
         schedule: scheduleData || null,
         newsAnnouncements: news || null,
       };
 
+      const authHeaders = await getAuthHeaders();
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...authHeaders
         },
         body: JSON.stringify({
           history: historyPayload,
           dataContext: contextData,
           lang: lang,
+          semester: semester,
         }),
       });
 
+      if (response.status === 401) {
+        const errorMsgId = 'msg-auth-' + Date.now();
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: errorMsgId,
+            role: 'model',
+            text: lang === 'th' 
+              ? '🔒 เซสชันการเข้าสู่ระบบหมดอายุ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่อีกครั้งค่ะ' 
+              : '🔒 Authentication session expired. Please log out and sign in again.',
+            timestamp: new Date(),
+          }
+        ]);
+        return;
+      }
+
       if (!response.ok) {
-        throw new Error('Chatbot response error');
+        let detail = '';
+        try {
+          const eb = await response.json();
+          detail = [eb?.error, eb?.message].filter(Boolean).join(': ');
+        } catch {
+          /* response had no JSON body */
+        }
+        throw new Error('HTTP ' + response.status + (detail ? ' - ' + detail : ''));
       }
 
       const responseData = await response.json();
@@ -140,8 +196,8 @@ I am here to help you analyze schedules, student evaluations, and school teachin
           id: errorMsgId,
           role: 'model',
           text: lang === 'th' 
-            ? '❌ เกิดข้อผิดพลาดในการเชื่อมต่อกับเซิร์ฟเวอร์ AI กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตหรือลองอีกครั้งภายหลังค่ะ' 
-            : '❌ A network connection error occurred while contacting the AI node. Please verify your connection and try again.',
+            ? '❌ เกิดข้อผิดพลาดในการเชื่อมต่อกับเซิร์ฟเวอร์ AI กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตหรือลองอีกครั้งภายหลังค่ะ' + (err instanceof Error ? ' (' + err.message.slice(0, 200) + ')' : '')
+            : '❌ A network connection error occurred while contacting the AI node. Please verify your connection and try again.' + (err instanceof Error ? ' (' + err.message.slice(0, 200) + ')' : ''),
           timestamp: new Date(),
         }
       ]);
@@ -157,10 +213,10 @@ I am here to help you analyze schedules, student evaluations, and school teachin
   };
 
   return (
-    <div className={`flex flex-col h-[calc(100vh-180px)] sm:h-[650px] w-full max-w-4xl mx-auto rounded-[2rem] border overflow-hidden shadow-2xl transition-all duration-300 ${
+    <div data-solid="chat" className={`flex flex-col h-[calc(100vh-180px)] sm:h-[650px] w-full max-w-4xl mx-auto rounded-[2rem] border overflow-hidden shadow-2xl transition-all duration-300 ${
       theme === 'dark' 
-        ? 'bg-[#120f26]/90 border-purple-950/40 shadow-purple-950/20 text-slate-100' 
-        : 'bg-white/85 border-purple-100/50 shadow-purple-100/30 text-purple-950'
+        ? 'bg-[#120f26] border-purple-950/40 shadow-purple-950/20 text-slate-100' 
+        : 'bg-white border-purple-100/50 shadow-purple-100/30 text-purple-950'
     }`} id="ai-chatbot-root">
       {/* Top Header Panel */}
       <div className={`p-4 sm:p-5 flex items-center justify-between border-b shrink-0 ${
@@ -306,7 +362,7 @@ I am here to help you analyze schedules, student evaluations, and school teachin
           className={`flex-1 px-4 py-2.5 text-xs sm:text-sm rounded-2xl outline-none border transition-all ${
             theme === 'dark'
               ? 'bg-[#19143d] border-purple-950/40 focus:border-pink-500 text-white placeholder-slate-500'
-              : 'bg-purple-50/50 border-purple-150 focus:border-purple-500 text-purple-950 placeholder-purple-400'
+              : 'bg-purple-50/50 border-purple-100 focus:border-purple-500 text-purple-950 placeholder-purple-400'
           }`}
           disabled={loading}
           maxLength={1200}
@@ -314,7 +370,7 @@ I am here to help you analyze schedules, student evaluations, and school teachin
         <button
           type="submit"
           disabled={!inputMsg.trim() || loading}
-          className="p-2.5 sm:p-3 rounded-2xl bg-gradient-to-r from-pink-500 to-purple-600 hover:brightness-110 active:scale-95 transition-all text-white shadow-md disabled:brightness-75 disabled:cursor-not-allowed disabled:pointer-events-none"
+          className="p-2.5 sm:p-3 rounded-2xl bg-purple-600 hover:bg-purple-700 active:scale-95 transition-all text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
         >
           <Send className="w-4 h-4" />
         </button>
