@@ -479,7 +479,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
                     <div className="py-12 px-6 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
                       <Bell className="w-8 h-8 text-pink-300 dark:text-slate-800 opacity-60" />
                       <p className="text-xs font-black uppercase tracking-wider">{lang === 'th' ? 'ไม่มีการแจ้งเตือนใหม่' : 'All caught up!'}</p>
-                      <p className="text-[10px] leading-tight opacity-75">{lang === 'th' ? 'ระบบเตรียมความพร้อมสมบูรณ์แบบ!' : 'Feed is clean and synchronized.'}</p>
+                      <p className="text-[10px] leading-tight opacity-75">{lang === 'th' ? 'ระบบเตรียมความพร้อมสมบูรณ์แบบ!' : 'Feed is clean and synchronised.'}</p>
                     </div>
                   ) : (
                     visibleNotifications.map((n, idx) => (

@@ -9758,7 +9758,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                     )}>
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <h3 className={cn("text-[10px] sm:text-sm font-black uppercase tracking-wider", theme === 'dark' ? "text-white" : "text-purple-950")}>
-                          {lang === 'th' ? 'อันดับสุดยอดครูนิเทศก์การจัดกิจกรรมการเรียนรู้' : 'Honorable Leaderboard & Rankings'}
+                          {lang === 'th' ? 'อันดับสุดยอดครูนิเทศก์การจัดกิจกรรมการเรียนรู้' : 'Honourable Leaderboard & Rankings'}
                         </h3>
                         <span className="text-[7.5px] sm:text-[8.5px] font-black px-2 py-0.5 sm:px-2.5 sm:py-1 bg-fuchsia-500/10 text-fuchsia-500 rounded-full border border-fuchsia-500/20 uppercase tracking-widest self-start">
                           {lang === 'th' ? 'อัปเดตแบบเรียลไทม์' : 'Live spreadsheet synced'}
@@ -10688,7 +10688,7 @@ className={cn(
           )}
         >
           <Award className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'เกียรติยศ' : 'Honor'}</span>
+          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'เกียรติยศ' : 'Honour'}</span>
           {showMdTabs && activeTab === 'honor' && !showMoreMobileMenu && (
             <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-fuchsia-500 dark:bg-fuchsia-400" />
           )}
@@ -10829,7 +10829,7 @@ tile({ key: 'attend', icon: UserCheck, ic: 'text-emerald-500', label: th ? 'เ�
 tile({ key: 'today', icon: CheckCircle2, ic: 'text-sky-500', label: th ? 'งานวันนี้' : 'Today', on: "bg-sky-500/10 border-sky-400/30 text-sky-600 dark:text-sky-400 shadow-xs", active: activeTab === 'today', run: () => setActiveTab('today') }),
 tile({ key: 'cal', icon: Calendar, ic: 'text-amber-500', label: th ? 'ปฏิทิน' : 'Calendar', on: "bg-amber-500/10 border-amber-400/30 text-amber-600 dark:text-amber-400 shadow-xs", active: activeTab === 'calendar', run: () => setActiveTab('calendar') })] },
 { key: 'act', title: th ? 'กิจกรรม' : 'Activities', nodes: [
-tile({ key: 'honor', icon: Award, ic: 'text-fuchsia-500', label: th ? 'เกียรติยศ' : 'Honor', on: "bg-fuchsia-500/10 border-fuchsia-400/30 text-fuchsia-600 dark:text-fuchsia-400 shadow-xs", active: activeTab === 'honor', run: () => setActiveTab('honor') }),
+tile({ key: 'honor', icon: Award, ic: 'text-fuchsia-500', label: th ? 'เกียรติยศ' : 'Honour', on: "bg-fuchsia-500/10 border-fuchsia-400/30 text-fuchsia-600 dark:text-fuchsia-400 shadow-xs", active: activeTab === 'honor', run: () => setActiveTab('honor') }),
 tile({ key: 'fun', icon: Gamepad2, ic: 'text-teal-500', label: th ? 'บันเทิง' : 'Fun', on: "bg-teal-500/10 border-teal-400/30 text-teal-600 dark:text-teal-400 shadow-xs", active: activeTab === 'fun', run: () => setActiveTab('fun') })] },
 ...(admin ? [{ key: 'sys', title: th ? 'ระบบ (แอดมิน)' : 'System (admin)', span2: true, nodes: [
 tile({ key: 'tools', icon: FolderOpen, ic: 'text-purple-500', label: th ? 'เครื่องมือครู' : 'Toolbox', on: "bg-purple-500/10 border-purple-400/30 text-purple-600 dark:text-purple-400 shadow-xs", active: activeTab === 'toolbox', run: () => setActiveTab('toolbox') }),

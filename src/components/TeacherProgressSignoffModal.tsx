@@ -294,7 +294,7 @@ export default function TeacherProgressSignoffModal({
     if (!ts) return '';
     try {
       const d = typeof ts.toDate === 'function' ? ts.toDate() : new Date(ts);
-      return d.toLocaleString(th ? 'th-TH' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
+      return d.toLocaleString(th ? 'th-TH' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
     } catch {
       return '';
     }
