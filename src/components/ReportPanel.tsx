@@ -721,7 +721,7 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
   const sub = dark ? 'text-slate-400' : 'text-slate-500';
   const cell = (avg: number | null, n: number, low: boolean) =>
     n && avg !== null ? (
-      <span className="inline-flex flex-wrap items-center gap-1.5">
+      <span className="inline-flex flex-wrap items-center justify-center gap-1.5">
         <ScoreChip avg={avg} low={low} dark={dark} />
         <span className={'text-[11px] ' + sub}>{ratingLabel(avg, lang)} · n={n}</span>
       </span>
@@ -833,16 +833,16 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
           <p className={'p-6 text-xs font-semibold ' + sub}>{th ? 'ยังไม่มีข้อมูลครูต่างชาติของภาคเรียนนี้' : 'No foreign teacher data for this semester yet.'}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs table-fixed min-w-[740px]">
-              <colgroup><col className="w-[22%]" /><col className="w-[18%]" /><col className="w-[18%]" /><col className="w-[10%]" /><col className="w-[14%]" /><col className="w-[18%]" /></colgroup>
+            <table className="w-full text-xs table-fixed min-w-[820px]">
+              <colgroup><col className="w-[21%]" /><col className="w-[18%]" /><col className="w-[18%]" /><col className="w-[13%]" /><col className="w-[15%]" /><col className="w-[15%]" /></colgroup>
               <thead>
                 <tr className={dark ? 'bg-slate-800 text-slate-300' : 'bg-purple-50 text-purple-900'}>
-                  <th className="text-left font-black px-4 py-2.5">{th ? 'ครูต่างชาติ' : 'Foreign teacher'}</th>
-                  <th className="text-left font-black px-3 py-2.5">{th ? 'สังเกตการสอน' : 'Observation'}</th>
-                  <th className="text-left font-black px-3 py-2.5">{th ? 'ผู้เรียน' : 'Students'}</th>
-                  <th className="text-left font-black px-3 py-2.5">{th ? 'คาบ/สัปดาห์' : 'Periods/wk'}</th>
-                  <th className="text-left font-black px-3 py-2.5">{th ? 'การรับทราบผล' : 'Sign-off'}</th>
-                  <th className="px-3 py-2.5 text-right font-black">{th ? 'จัดการ' : 'Actions'}</th>
+                  <th className="text-left font-black pl-5 pr-3 py-2.5">{th ? 'ครูต่างชาติ' : 'Foreign teacher'}</th>
+                  <th className="text-center font-black px-3 py-2.5">{th ? 'สังเกตการสอน' : 'Observation'}</th>
+                  <th className="text-center font-black px-3 py-2.5">{th ? 'ผู้เรียน' : 'Students'}</th>
+                  <th className="text-center font-black px-3 py-2.5">{th ? 'คาบ/สัปดาห์' : 'Periods/wk'}</th>
+                  <th className="text-center font-black px-3 py-2.5">{th ? 'การรับทราบผล' : 'Sign-off'}</th>
+                  <th className="text-center font-black pl-3 pr-5 py-2.5">{th ? 'จัดการ' : 'Actions'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -850,7 +850,7 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
                   const sRec = getSignoff(r);
                   return (
                     <tr key={r.key} className={'border-t transition-colors ' + (dark ? 'border-slate-800 hover:bg-slate-800/40' : 'border-slate-100 hover:bg-purple-50/50')}>
-                      <td className="px-4 py-2.5 font-black">
+                      <td className="pl-5 pr-3 py-2.5 font-black">
                         <button
                           type="button"
                           onClick={() => setActiveProfile({ key: r.key, tab: 'progress' })}
@@ -859,10 +859,10 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
                           {r.name}
                         </button>
                       </td>
-                      <td className="px-3 py-2.5">{cell(r.teacher.overall, r.teacher.n, r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N)}</td>
-                      <td className="px-3 py-2.5">{cell(r.student.overall, r.student.n, r.student.n > 0 && r.student.n < LOW_STUDENT_N)}</td>
-                      <td className="px-3 py-2.5">{r.schedule ? <span className={'inline-flex rounded-full px-2.5 py-0.5 text-xs font-black ' + (dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700')}>{r.schedule.periods}</span> : <NoData th={th} dark={dark} />}</td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-2.5 text-center">{cell(r.teacher.overall, r.teacher.n, r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N)}</td>
+                      <td className="px-3 py-2.5 text-center">{cell(r.student.overall, r.student.n, r.student.n > 0 && r.student.n < LOW_STUDENT_N)}</td>
+                      <td className="px-3 py-2.5 text-center">{r.schedule ? <span className={'inline-flex rounded-full px-2.5 py-0.5 text-xs font-black ' + (dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700')}>{r.schedule.periods}</span> : <NoData th={th} dark={dark} />}</td>
+                      <td className="px-3 py-2.5 text-center">
                         <button
                           type="button"
                           onClick={() => setActiveProfile({ key: r.key, tab: 'signoff' })}
@@ -885,8 +885,8 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
                           </span>
                         </button>
                       </td>
-                      <td className="px-3 py-2.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                      <td className="pl-3 pr-5 py-2.5 text-center">
+                        <div className="inline-flex items-center justify-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => setActiveProfile({ key: r.key, tab: 'progress' })}

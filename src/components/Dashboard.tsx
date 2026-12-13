@@ -87,7 +87,8 @@ import {
   Star,
   Gem,
   Trophy,
-  Shield
+  Shield,
+  HeartHandshake
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import { logout, db, googleSignIn, getAuthHeaders, getLastAuthHeaderIssue } from '../lib/firebase';
@@ -96,6 +97,7 @@ import {
   collection, 
   query, 
   orderBy, 
+  limit,
   onSnapshot, 
   addDoc, 
   serverTimestamp,
@@ -112,6 +114,7 @@ import ScheduleViewer from './ScheduleViewer';
 import CandyScrollbarPlayground from './CandyScrollbarPlayground';
 import AIChatbot from './AIChatbot';
 import ManageSemestersModal from './ManageSemestersModal';
+import TeacherCareHub from './TeacherCareHub';
 import { useSemesters } from '../lib/semesters';
 import { semesterLabel, getEvaluationFormUrl } from '../constants/semesters';
 import ReportPanel from './ReportPanel';
@@ -1821,7 +1824,7 @@ function useSchoolEvents(enabled: boolean) {
     if (!enabled) { setEvents([]); setError(false); return; }
     try {
       const unsub = onSnapshot(
-        collection(db, 'school_events'),
+        query(collection(db, 'school_events'), limit(300)),
         (snap) => {
           const list: SchoolEvent[] = [];
           snap.forEach((d) => {
@@ -2487,7 +2490,7 @@ function AdminDocLibrary({ theme, lang, user, fixedCat }: { theme: string; lang:
 
   useEffect(() => {
     try {
-      const unsub = onSnapshot(collection(db, 'doc_library'), (snap) => {
+      const unsub = onSnapshot(query(collection(db, 'doc_library'), limit(300)), (snap) => {
         const list: LibItem[] = [];
         snap.forEach((d) => {
           const x: any = d.data();
@@ -2859,7 +2862,7 @@ function AdminSubLog({ scheduleData, theme, lang, user }: { scheduleData: any; t
 
   useEffect(() => {
     try {
-      const unsub = onSnapshot(collection(db, 'sub_log'), (snap) => {
+      const unsub = onSnapshot(query(collection(db, 'sub_log'), limit(300)), (snap) => {
         const list: SubItem[] = [];
         snap.forEach((d) => {
           const x: any = d.data();
@@ -3170,7 +3173,7 @@ function AdminBookingPanel({ scheduleData, theme, lang, user }: { scheduleData: 
 
   useEffect(() => {
     try {
-      const u1 = onSnapshot(collection(db, 'resources'), (snap) => {
+      const u1 = onSnapshot(query(collection(db, 'resources'), limit(200)), (snap) => {
         const list: Resource[] = [];
         snap.forEach((d) => {
           const x: any = d.data();
@@ -3181,7 +3184,7 @@ function AdminBookingPanel({ scheduleData, theme, lang, user }: { scheduleData: 
         setResources(list);
         setLoadErr(false);
       }, () => setLoadErr(true));
-      const u2 = onSnapshot(collection(db, 'bookings'), (snap) => {
+      const u2 = onSnapshot(query(collection(db, 'bookings'), limit(300)), (snap) => {
         const list: Booking[] = [];
         snap.forEach((d) => {
           const x: any = d.data();
@@ -3726,7 +3729,18 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   const [lastSyncChecked, setLastSyncChecked] = useState<number>(Date.now());
   const [studentDriveImages, setStudentDriveImages] = useState<any[]>([]);
   const [driveImagesLoading, setDriveImagesLoading] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'table' | 'schedule' | 'news' | 'honor' | 'report' | 'scrollbar' | 'ai-chat' | 'fun' | 'today' | 'calendar' | 'toolbox'>('overview');
+  const urlDeepLink = useMemo(() => {
+    if (typeof window === 'undefined') return { view: '', teacher: '', month: '' };
+    const p = new URLSearchParams(window.location.search);
+    return {
+      view: (p.get('view') || '').trim().toLowerCase(),
+      teacher: (p.get('teacher') || '').trim(),
+      month: (p.get('month') || '').trim(),
+    };
+  }, []);
+  const [activeTab, setActiveTab] = useState<'overview' | 'table' | 'schedule' | 'news' | 'honor' | 'report' | 'care' | 'scrollbar' | 'ai-chat' | 'fun' | 'today' | 'calendar' | 'toolbox'>(() =>
+    urlDeepLink.view === 'worklog' ? 'care' : 'overview'
+  );
   const [showMoreMobileMenu, setShowMoreMobileMenu] = useState<boolean>(false);
   const { events: schoolEvents, error: schoolEventsError } = useSchoolEvents(true);
   const triggerHaptic = () => {
@@ -3956,7 +3970,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   const currentThemeVibe = getDashboardBlobStyles();
 
   useEffect(() => {
-    const q = query(collection(db, 'comment_likes'));
+    const q = query(collection(db, 'comment_likes'), limit(500));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const likesData = snapshot.docs.map(doc => ({
         id: doc.id,
@@ -4022,7 +4036,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   }, [allReactions, selectedSemester.id]);
 
   useEffect(() => {
-    const q = query(collection(db, 'reactions'));
+    const q = query(collection(db, 'reactions'), limit(500));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const reactionsData = snapshot.docs.map(doc => ({
         id: doc.id,
@@ -4180,7 +4194,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   ];
 
   useEffect(() => {
-    const q = query(collection(db, 'news'), orderBy('createdAt', 'desc'));
+    const q = query(collection(db, 'news'), orderBy('createdAt', 'desc'), limit(100));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const newsData = snapshot.docs.map(doc => ({
         id: doc.id,
@@ -4197,6 +4211,8 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           sessionStorage.setItem('last_seen_news', importantNews[0].id);
         }
       }
+    }, (error) => {
+      console.warn('Error reading news from Firestore:', error);
     });
 
     return () => unsubscribe();
@@ -6264,6 +6280,26 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             {!sidebarCollapsed && (
               <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
                 {lang === 'th' ? 'ศูนย์รายงานผล' : 'Report Center'}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('care')}
+            className={cn(
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              activeTab === 'care'
+                ? (theme === 'dark' ? "bg-rose-500/20 text-rose-200 border border-rose-500/30" : "bg-rose-100/60 text-rose-700 shadow-sm border border-white/80")
+                : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-rose-400" : "text-slate-400 hover:bg-rose-50/50 hover:text-rose-600")
+            )}
+            title={lang === 'th' ? 'ดูแลและติดตาม (แจ้งเตือน · เอกสาร · วีซ่า)' : 'Teacher Care (Alerts · Submissions · Visa)'}
+          >
+            {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'care' ? "bg-rose-500" : "bg-transparent group-hover:bg-rose-300")} />}
+            <HeartHandshake className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-rose-500" />
+            {!sidebarCollapsed && (
+              <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
+                {lang === 'th' ? 'ดูแลและติดตาม' : 'Teacher Care'}
               </span>
             )}
           </button>
@@ -9564,6 +9600,32 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                   user={user}
                 />
               </motion.div>
+            ) : activeTab === 'care' ? (
+              /* Teacher Care Hub: Early Warning Alerts + Academic Submissions + Visa/Permit/Contract */
+              <motion.div
+                key="care"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <TeacherCareHub
+                  teacherData={teacherData}
+                  studentData={studentData}
+                  scheduleData={scheduleData}
+                  normalizeDate={normalizeDateStr}
+                  semesterId={selectedSemester.id}
+                  semesterLabelText={semesterLabel(selectedSemester, lang)}
+                  lang={lang}
+                  theme={theme}
+                  user={user}
+                  accessToken={accessToken}
+                  onOpenReportCenter={() => setActiveTab('report')}
+                  initialSubTab={urlDeepLink.view === 'worklog' ? 'worklog' : undefined}
+                  initialTeacherKey={urlDeepLink.teacher || undefined}
+                  initialMonthKey={urlDeepLink.month || undefined}
+                />
+              </motion.div>
             ) : activeTab === 'today' ? (
               <motion.div key="today" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col gap-6 pb-10">
                 <TodayPanel info={missingEvalInfo} dateStr={selectedDailyDate} events={schoolEvents} theme={theme} lang={lang} onEval={() => openEvaluationForm()} onAttend={() => window.open('https://jvservice.jv.ac.th/login', '_blank')} onOpenCalendar={() => setActiveTab('calendar')} showCalendar={true} user={user} scheduleData={scheduleData} />
@@ -10758,7 +10820,8 @@ const profile = (
 const groups: { key: string; title: string; span2?: boolean; nodes: any[] }[] = [
 { key: 'main', title: th ? 'หลัก' : 'Main', nodes: [
 ...(admin ? [profile] : []),
-tile({ key: 'report', icon: FileText, ic: 'text-purple-500', label: th ? 'ศูนย์รายงาน' : 'Report Center', on: "bg-purple-500/10 border-purple-400/30 text-purple-600 dark:text-purple-400 shadow-xs", active: activeTab === 'report', run: () => setActiveTab('report') })] },
+tile({ key: 'report', icon: FileText, ic: 'text-purple-500', label: th ? 'ศูนย์รายงาน' : 'Report Center', on: "bg-purple-500/10 border-purple-400/30 text-purple-600 dark:text-purple-400 shadow-xs", active: activeTab === 'report', run: () => setActiveTab('report') }),
+tile({ key: 'care', icon: HeartHandshake, ic: 'text-rose-500', label: th ? 'ดูแลและติดตาม' : 'Teacher Care', on: "bg-rose-500/10 border-rose-400/30 text-rose-600 dark:text-rose-400 shadow-xs", active: activeTab === 'care', run: () => setActiveTab('care') })] },
 { key: 'daily', title: th ? 'งานประจำวัน' : 'Daily', nodes: [
 tile({ key: 'eval', icon: NotebookPen, ic: 'text-rose-500', label: th ? 'ฟอร์มประเมิน' : 'Eval Form', run: () => openEvaluationForm() }),
 tile({ key: 'attend', icon: UserCheck, ic: 'text-emerald-500', label: th ? 'เช็คชื่อ' : 'Attendance', run: () => window.open('https://jvservice.jv.ac.th/login', '_blank') })] },

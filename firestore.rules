@@ -178,6 +178,93 @@ service cloud.firestore {
         && data.signedByUid is string && data.signedByUid.size() >= 1 && data.signedByUid.size() <= 128
         && data.signedByName is string && data.signedByName.size() >= 1 && data.signedByName.size() <= 120;
     }
+    function isValidOptDate(val) {
+      return val is string && (val == '' || (val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+    function isValidOptUrl(val) {
+      return val is string && val.size() <= 500 && (val == '' || val.matches('^https://[^ ]+$'));
+    }
+    function isValidSubStatus(val) {
+      return val == 'pending' || val == 'revision' || val == 'submitted' || val == 'approved';
+    }
+    function isValidTeacherCompliance(data) {
+      return data.keys().hasAll(['teacherKey','teacherName','nationality','passportExpiry','visaExpiry','workPermitExpiry','teachingPermitExpiry','contractEnd','notes','updatedBy','updatedAt'])
+        && data.keys().hasOnly(['teacherKey','teacherName','nationality','passportExpiry','visaExpiry','workPermitExpiry','teachingPermitExpiry','contractEnd','notes','updatedBy','updatedAt'])
+        && data.teacherKey is string && data.teacherKey.size() >= 1 && data.teacherKey.size() <= 120
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.nationality is string && data.nationality.size() <= 60
+        && isValidOptDate(data.passportExpiry)
+        && isValidOptDate(data.visaExpiry)
+        && isValidOptDate(data.workPermitExpiry)
+        && isValidOptDate(data.teachingPermitExpiry)
+        && isValidOptDate(data.contractEnd)
+        && data.notes is string && data.notes.size() <= 500
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+    function isValidAcademicSubmission(data) {
+      return data.keys().hasAll(['semesterId','teacherKey','teacherName','syllabus','lessonPlan','midtermExam','finalExam','grades','teachingLog','notes','updatedBy','updatedAt'])
+        && data.keys().hasOnly(['semesterId','teacherKey','teacherName','syllabus','lessonPlan','midtermExam','finalExam','grades','teachingLog','notes','updatedBy','updatedAt'])
+        && data.semesterId is string && data.semesterId.size() <= 10 && data.semesterId.matches('^[0-9]{4}-[1-9]$')
+        && data.teacherKey is string && data.teacherKey.size() >= 1 && data.teacherKey.size() <= 120
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && isValidSubStatus(data.syllabus)
+        && isValidSubStatus(data.lessonPlan)
+        && isValidSubStatus(data.midtermExam)
+        && isValidSubStatus(data.finalExam)
+        && isValidSubStatus(data.grades)
+        && isValidSubStatus(data.teachingLog)
+        && data.notes is string && data.notes.size() <= 500
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+    function isValidSubstituteAssignment(data) {
+      return data.keys().hasAll(['semesterId','date','day','period','timeRange','absentTeacher','substituteTeacher','subjectCode','subject','classLevel','room','reason','notes','status','createdBy','createdByName','createdAt','updatedAt'])
+        && data.keys().hasOnly(['semesterId','date','day','period','timeRange','absentTeacher','substituteTeacher','subjectCode','subject','classLevel','room','reason','notes','status','createdBy','createdByName','createdAt','updatedAt'])
+        && data.semesterId is string && data.semesterId.size() <= 10 && data.semesterId.matches('^[0-9]{4}-[1-9]$')
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.day is string && data.day.size() >= 1 && data.day.size() <= 32
+        && data.period is string && data.period.size() >= 1 && data.period.size() <= 16
+        && data.timeRange is string && data.timeRange.size() <= 40
+        && data.absentTeacher is string && data.absentTeacher.size() >= 1 && data.absentTeacher.size() <= 120
+        && data.substituteTeacher is string && data.substituteTeacher.size() >= 1 && data.substituteTeacher.size() <= 120
+        && data.subjectCode is string && data.subjectCode.size() <= 40
+        && data.subject is string && data.subject.size() <= 120
+        && data.classLevel is string && data.classLevel.size() <= 40
+        && data.room is string && data.room.size() <= 60
+        && data.reason is string && data.reason.size() <= 60
+        && data.notes is string && data.notes.size() <= 500
+        && (data.status == 'assigned' || data.status == 'completed' || data.status == 'cancelled')
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() <= 120;
+    }
+    function isValidMonthlyWorkLog(data) {
+      return data.keys().hasAll(['semesterId','monthKey','teacherKey','teacherName','submitterName','position','status','entries','certifier1Name','certifier1Role','certifier2Name','certifier2Role','certifier3Name','certifier3Role','createdBy','updatedBy','createdAt','updatedAt'])
+        && data.keys().hasOnly(['semesterId','monthKey','teacherKey','teacherName','submitterName','position','status','entries','certifier1Name','certifier1Role','certifier2Name','certifier2Role','certifier3Name','certifier3Role','externalDocUrl','createdBy','updatedBy','createdAt','updatedAt'])
+        && data.semesterId is string && data.semesterId.size() <= 10 && data.semesterId.matches('^[0-9]{4}-[1-9]$')
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+        && data.teacherKey is string && data.teacherKey.size() >= 1 && data.teacherKey.size() <= 120
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.submitterName is string && data.submitterName.size() >= 1 && data.submitterName.size() <= 120
+        && data.position is string && data.position.size() <= 120
+        && (data.status == 'draft' || data.status == 'submitted' || data.status == 'verified')
+        && data.entries is list && data.entries.size() <= 45
+        && (data.entries.size() == 0 || data.entries[0] is map)
+        && data.certifier1Name is string && data.certifier1Name.size() <= 120
+        && data.certifier1Role is string && data.certifier1Role.size() <= 120
+        && data.certifier2Name is string && data.certifier2Name.size() <= 120
+        && data.certifier2Role is string && data.certifier2Role.size() <= 120
+        && data.certifier3Name is string && data.certifier3Name.size() <= 120
+        && data.certifier3Role is string && data.certifier3Role.size() <= 120
+        && (!('externalDocUrl' in data) || isValidOptUrl(data.externalDocUrl))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+    function isValidWorklogSettings(data) {
+      return data.keys().hasAll(['sharedDocUrl','sharedDocLabel','updatedBy','updatedAt'])
+        && data.keys().hasOnly(['sharedDocUrl','sharedDocLabel','updatedBy','updatedAt'])
+        && isValidOptUrl(data.sharedDocUrl)
+        && data.sharedDocLabel is string && data.sharedDocLabel.size() <= 120
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
 
     // Admin-only toolbox data: document library, substitution log, rooms/equipment, bookings
     match /doc_library/{docId} {
@@ -249,6 +336,107 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reflection','actionPlan','signedByName','teacherName','updatedAt']);
       allow delete: if isAdmin() && isValidId(signoffId);
+    }
+    // Admin-only Teacher Care compliance & expiry records (Passport, Visa, Work Permit, Khurusapha, Contract)
+    match /teacher_compliance/{compId} {
+      allow get: if isAdmin() && isValidId(compId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(compId)
+        && isValidTeacherCompliance(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(compId)
+        && isValidTeacherCompliance(request.resource.data)
+        && request.resource.data.teacherKey == resource.data.teacherKey
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teacherName','nationality','passportExpiry','visaExpiry','workPermitExpiry','teachingPermitExpiry','contractEnd','notes','updatedBy','updatedAt']);
+      allow delete: if isAdmin() && isValidId(compId);
+    }
+    // Teacher Care semester academic submission checklist (school users can read; admins manage)
+    match /academic_submissions/{subId} {
+      allow get: if isSchoolUser() && isValidId(subId);
+      allow list: if isSchoolUser() && resource.data.semesterId is string;
+      allow create: if isAdmin()
+        && isValidId(subId)
+        && isValidAcademicSubmission(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(subId)
+        && isValidAcademicSubmission(request.resource.data)
+        && request.resource.data.semesterId == resource.data.semesterId
+        && request.resource.data.teacherKey == resource.data.teacherKey
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teacherName','syllabus','lessonPlan','midtermExam','finalExam','grades','teachingLog','notes','updatedBy','updatedAt']);
+      allow delete: if isAdmin() && isValidId(subId);
+    }
+    // Schedule Leave & Substitute Finder assignments (school users can read & create; creator or admin can update/delete)
+    match /substitute_assignments/{assignId} {
+      allow get: if isSchoolUser() && isValidId(assignId);
+      allow list: if isSchoolUser() && resource.data.semesterId is string;
+      allow create: if isSchoolUser()
+        && isValidId(assignId)
+        && isValidSubstituteAssignment(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isSchoolUser()
+        && isValidId(assignId)
+        && isValidSubstituteAssignment(request.resource.data)
+        && (isOwner(resource.data.createdBy) || isAdmin())
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.semesterId == resource.data.semesterId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['substituteTeacher','reason','notes','status','updatedAt']);
+      allow delete: if isValidId(assignId) && (isOwner(resource.data.createdBy) || isAdmin());
+    }
+    // Teacher Care monthly foreign teacher work logs (school users can read & submit; creator or admin can update/delete; only admin can verify)
+    match /monthly_work_logs/{logId} {
+      allow get: if isSchoolUser() && isValidId(logId);
+      allow list: if isSchoolUser() && resource.data.monthKey is string;
+      allow create: if isSchoolUser()
+        && isValidId(logId)
+        && isValidMonthlyWorkLog(request.resource.data)
+        && (request.resource.data.status != 'verified' || isAdmin())
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isSchoolUser()
+        && isValidId(logId)
+        && isValidMonthlyWorkLog(request.resource.data)
+        && (isOwner(resource.data.createdBy) || isAdmin())
+        && (request.resource.data.status != 'verified' || isAdmin())
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.monthKey == resource.data.monthKey
+        && request.resource.data.teacherKey == resource.data.teacherKey
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['semesterId','teacherName','submitterName','position','status','entries','certifier1Name','certifier1Role','certifier2Name','certifier2Role','certifier3Name','certifier3Role','externalDocUrl','updatedBy','updatedAt']);
+      allow delete: if isValidId(logId) && (isOwner(resource.data.createdBy) || isAdmin());
+    }
+    // Shared Google Sheet / Docs / Form link settings for Monthly Work Log (school users read default; admin manages)
+    match /worklog_settings/{settingId} {
+      allow get: if isSchoolUser() && settingId == 'default';
+      allow list: if false;
+      allow create: if isAdmin()
+        && settingId == 'default'
+        && isValidWorklogSettings(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && settingId == 'default'
+        && isValidWorklogSettings(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sharedDocUrl','sharedDocLabel','updatedBy','updatedAt']);
+      allow delete: if isAdmin() && settingId == 'default';
     }
     // sheets_cache: no client access at all (covered by the default deny above)
   }

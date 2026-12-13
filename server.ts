@@ -889,8 +889,7 @@ Guidance Rules:
       return res.status(quota ? 429 : 500).json({
         error: quota
           ? "AI free-tier limit reached. Please wait a minute and try again."
-          : "AI request failed: " + msg.slice(0, 160),
-        message: msg
+          : "AI request failed. Please try again shortly."
       });
     }
   });
@@ -931,7 +930,7 @@ Guidance Rules:
       return res.json({ translations: out.map((x: any, i: number) => (typeof x === "string" && x.trim() ? x : texts[i])) });
     } catch (error: any) {
       console.error("Translation error:", error);
-      return res.status(500).json({ error: "Failed to translate", message: error.message });
+      return res.status(500).json({ error: "Failed to translate. Please try again shortly." });
     }
   });
 
@@ -979,7 +978,7 @@ Guidance Rules:
       return res.json({ text: response.text || "" });
     } catch (error: any) {
       console.error("Doc assist error:", error);
-      return res.status(500).json({ error: "Failed to generate document", message: error.message });
+      return res.status(500).json({ error: "Failed to generate document. Please try again shortly." });
     }
   });
 
@@ -1005,7 +1004,7 @@ Guidance Rules:
 
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     console.error("Uncaught error:", err);
-    res.status(500).json({ error: "Internal Server Error", message: err.message });
+    res.status(500).json({ error: "Internal Server Error" });
   });
 }
 

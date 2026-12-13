@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import { db } from './firebase';
 import { fetchSpreadsheetData } from '../services/sheetsService';
 import {
@@ -17,7 +17,7 @@ export function useSemesters(accessToken?: string | null) {
 
   useEffect(() => {
     try {
-      const semColRef = collection(db, 'semesters');
+      const semColRef = query(collection(db, 'semesters'), limit(50));
       const unsubscribe = onSnapshot(
         semColRef,
         (snapshot) => {

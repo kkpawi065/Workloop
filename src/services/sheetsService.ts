@@ -50,16 +50,38 @@ const rawFetchSpreadsheetData = async (
     return null;
   };
 
-  // Helper to write to localStorage cache
+  // Helper to write to localStorage cache (with automatic oldest-cache eviction on QuotaExceededError)
   const setCachedData = (data: SpreadsheetData) => {
+    const payload = JSON.stringify({
+      ...data,
+      cachedAt: Date.now()
+    });
     try {
-      const enriched = {
-        ...data,
-        cachedAt: Date.now()
-      };
-      localStorage.setItem(cacheKey, JSON.stringify(enriched));
-    } catch (err) {
-      console.warn('Error saving to localStorage cache:', err);
+      localStorage.setItem(cacheKey, payload);
+    } catch {
+      try {
+        const entries: { key: string; at: number }[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('g_sheet_cache_') && k !== cacheKey) {
+            let at = 0;
+            try {
+              const parsed = JSON.parse(localStorage.getItem(k) || '{}');
+              at = typeof parsed.cachedAt === 'number' ? parsed.cachedAt : 0;
+            } catch {
+              at = 0;
+            }
+            entries.push({ key: k, at });
+          }
+        }
+        entries.sort((a, b) => a.at - b.at);
+        for (const item of entries.slice(0, Math.max(2, Math.ceil(entries.length / 2)))) {
+          localStorage.removeItem(item.key);
+        }
+        localStorage.setItem(cacheKey, payload);
+      } catch (err) {
+        console.warn('Error saving to localStorage cache after eviction:', err);
+      }
     }
   };
 
@@ -399,9 +421,14 @@ const getDefaultMockSpreadsheet = (kind?: 'teacher' | 'student' | 'schedule'): S
   };
 };
 
+const SPREADSHEET_ID_RE = /^[a-zA-Z0-9_-]{10,120}$/;
+
 export const appendSpreadsheetData = async (accessToken: string, spreadsheetId: string, sheetName: string, values: string[][]): Promise<boolean> => {
   try {
-    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetName)}:append?valueInputOption=RAW`, {
+    if (!SPREADSHEET_ID_RE.test(spreadsheetId)) {
+      throw new Error('Invalid spreadsheetId format');
+    }
+    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(sheetName)}:append?valueInputOption=RAW`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -425,7 +452,10 @@ export const appendSpreadsheetData = async (accessToken: string, spreadsheetId: 
 
 export const createSheet = async (accessToken: string, spreadsheetId: string, sheetTitle: string): Promise<boolean> => {
   try {
-    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+    if (!SPREADSHEET_ID_RE.test(spreadsheetId)) {
+      throw new Error('Invalid spreadsheetId format');
+    }
+    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,

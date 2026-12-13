@@ -4,7 +4,7 @@ import { cn } from '../lib/utils';
 import { SpreadsheetData } from '../services/sheetsService';
 import { Language } from '../constants/translations';
 import { db } from '../lib/firebase';
-import { collection, query, onSnapshot, addDoc, deleteDoc, doc, orderBy, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { collection, query, onSnapshot, addDoc, deleteDoc, doc, orderBy, limit, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { 
   Calendar, 
   User, 
@@ -25,7 +25,9 @@ import {
   Image,
   FileText,
   ChevronRight,
-  ChevronLeft
+  ChevronLeft,
+  UserCheck,
+  Repeat2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import html2canvas from 'html2canvas';
@@ -38,6 +40,7 @@ import {
   toEnglishRoom,
   toEnglishTeacherLabel,
 } from './TimetableExportTemplates';
+import SubstituteFinderPanel from './SubstituteFinderPanel';
 
 interface ScheduleViewerProps {
   scheduleData: SpreadsheetData | null;
@@ -417,7 +420,7 @@ export default function ScheduleViewer({
   semesterId
 }: ScheduleViewerProps) {
   const [activeViewMode, setActiveViewMode] = useState<'grid' | 'list'>('grid');
-  const [activeTab, setActiveTab] = useState<'schedule' | 'vacancies' | 'overlay'>('schedule');
+  const [activeTab, setActiveTab] = useState<'schedule' | 'vacancies' | 'overlay' | 'substitute'>('schedule');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDay, setSelectedDay] = useState<string>('All');
   const [selectedTeacher, setSelectedTeacher] = useState<string>('All');
@@ -536,7 +539,7 @@ export default function ScheduleViewer({
 
   // Real-time Firestore sync of active schedule swaps
   useEffect(() => {
-    const q = query(collection(db, 'schedule_swaps'), orderBy('createdAt', 'asc'));
+    const q = query(collection(db, 'schedule_swaps'), orderBy('createdAt', 'asc'), limit(200));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const effectiveSemesterId = semesterId || '2569-1';
       const swaps = snapshot.docs
@@ -6453,7 +6456,7 @@ export default function ScheduleViewer({
                 : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-500 hover:text-slate-800")
             )}
           >
-            <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <Repeat2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <span>
                 <span className="sm:hidden">{lang === 'th' ? 'แลกคาบ' : 'Swap Class'}</span>
@@ -6464,6 +6467,22 @@ export default function ScheduleViewer({
                   {appliedSwaps.length}
                 </span>
               )}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('substitute')}
+            className={cn(
+              "px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none shrink-0 whitespace-nowrap",
+              activeTab === 'substitute'
+                ? (theme === 'dark' ? "bg-teal-600 text-white shadow-md" : "bg-white text-teal-700 shadow-sm border border-teal-200")
+                : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-500 hover:text-slate-800")
+            )}
+          >
+            <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>
+              <span className="sm:hidden">{lang === 'th' ? 'สอนแทน' : 'Substitute'}</span>
+              <span className="hidden sm:inline">{lang === 'th' ? 'จัดครูสอนแทน' : 'Find Substitute'}</span>
             </span>
           </button>
         </div>
@@ -7234,6 +7253,13 @@ export default function ScheduleViewer({
             </div>
           </div>
         </div>
+      ) : activeTab === 'substitute' ? (
+        <SubstituteFinderPanel
+          scheduleItems={simulatedScheduleItems}
+          semesterId={semesterId || '2569-1'}
+          lang={lang}
+          theme={theme}
+        />
       ) : (() => {
         // High-fidelity validation logic within local scope
         // One-tap swap helper (uses the validation below)
@@ -7393,29 +7419,27 @@ export default function ScheduleViewer({
           <div className="flex flex-col gap-8 text-left">
             {/* Header Sandbox intro card */}
             <div className={cn(
-              "p-6 sm:p-8 rounded-[2rem] border transition-colors flex flex-col md:flex-row items-center justify-between gap-6",
+              "p-4 sm:p-6 rounded-2xl sm:rounded-[2rem] border transition-colors flex items-center justify-between gap-3",
               theme === "dark" ? "bg-slate-950/40 border-slate-800" : "bg-white border-slate-200/80 shadow-md shadow-slate-100/35"
             )}>
-              <div className="flex items-center gap-4 text-left">
-                <div className="w-12 h-12 rounded-[1.2rem] bg-pink-500/10 text-pink-500 flex items-center justify-center shrink-0">
-                  <ArrowLeftRight className="w-6 h-6 animate-pulse" />
+              <div className="flex items-center gap-3 sm:gap-4 text-left min-w-0">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-[1.2rem] bg-pink-500/10 text-pink-500 flex items-center justify-center shrink-0">
+                  <Repeat2 className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
-                <div>
-                  <h4 className={cn("text-lg font-black transition-colors", theme === "dark" ? "text-slate-100" : "text-slate-800")}>
-                    {lang === "th" ? "เทียบและสลับคาบเรียน" : "Overlay & Swap"}
-                  </h4>
-                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mt-1">
-                    {lang === "th" 
-                      ? "ตรวจเช็กตารางชน คลาสเรียนซ้ำ และจำลองแลกคาบแบบเรียลไทม์" 
-                      : "Compare timetables, detect clashes, and simulate swaps in real-time."
-                    }
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className={cn("text-sm sm:text-lg font-black leading-tight transition-colors", theme === "dark" ? "text-slate-100" : "text-slate-800")}>
+                      {lang === "th" ? "เทียบและสลับคาบ" : "Overlay & Swap"}
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-md border border-pink-200 bg-pink-50 text-pink-700 text-[10px] font-black whitespace-nowrap shrink-0 dark:bg-pink-950/20 dark:text-pink-300 dark:border-pink-900/30">
+                      {lang === "th" ? "จำลอง" : "Sandbox"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {lang === "th"
+                      ? "ตรวจคาบชนและจำลองแลกคาบแบบเรียลไทม์"
+                      : "Compare timetables & simulate swaps"}
                   </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <div className="px-3.5 py-1.5 rounded-full border border-pink-200 bg-pink-50 text-pink-700 text-[10px] font-black uppercase tracking-wider dark:bg-pink-950/20 dark:text-pink-300 dark:border-pink-900/30">
-                  {lang === "th" ? "โหมดจำลองพิกัด" : "Sandbox Mode"}
                 </div>
               </div>
             </div>
