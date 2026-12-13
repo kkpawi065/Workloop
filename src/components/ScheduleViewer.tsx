@@ -30,6 +30,7 @@ import {
 import * as XLSX from 'xlsx';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import { requestExport, captureElementToCanvas, canvasToPngBlob, objectsToXlsxBlob, objectsToRows, renderTimetableToCanvas, canvasToPdfBlob, reportExportError } from '../lib/exporter';
 
 interface ScheduleViewerProps {
   scheduleData: SpreadsheetData | null;
@@ -37,6 +38,7 @@ interface ScheduleViewerProps {
   onRefresh: () => void;
   lang: Language;
   theme: 'light' | 'dark';
+  semesterId?: string;
 }
 
 interface ScheduleItem {
@@ -49,7 +51,6 @@ interface ScheduleItem {
   room: string;      // Room/Location e.g., '421' or 'ม.1/1'
   classLevel: string; // Grade/Class level e.g., 'M.1/1'
   rawRow: string[];  // Raw data row for reference
-  isNew?: boolean;   // Newly added/updated slot (shown in purple, as in the timetable image)
 }
 
 // Resolver to clean teacher codes/IDs/initials to the actual Teacher's name
@@ -103,10 +104,6 @@ const resolveTeacherName = (val: string): string => {
 
   if (clean.includes('ณัชญญา') || clean.includes('ณัชชญา') || clean.includes('กันหา') || clean.includes('0812')) {
     return 'นางสาวณัชญญา กันหา';
-  }
-
-  if (clean.includes('ชัชวาลย์') || clean.includes('เทียมใหม่')) {
-    return 'นายชัชวาลย์ เทียมใหม่';
   }
 
   if (clean.includes('christopher') || clean.includes('tanwie') || clean.includes('0813') || clean.includes('shu')) {
@@ -409,7 +406,8 @@ export default function ScheduleViewer({
   loading,
   onRefresh,
   lang,
-  theme
+  theme,
+  semesterId
 }: ScheduleViewerProps) {
   const [activeViewMode, setActiveViewMode] = useState<'grid' | 'list'>('grid');
   const [activeTab, setActiveTab] = useState<'schedule' | 'vacancies' | 'overlay'>('schedule');
@@ -449,211 +447,72 @@ export default function ScheduleViewer({
 
   const isTabletOrMobile = screenWidth < 1024;
 
-  const exportAsImage = async () => {
-    const target = document.getElementById('timetable-capture-area');
-    if (!target) return;
-    setIsExportingImg(true);
-    
-    // Save original styles
-    const originalStyle = target.style.cssText;
-    
-    // Temporarily force full size with no overflow, custom background so text is perfectly visible
-    target.style.width = '1200px';
-    target.style.maxWidth = 'none';
-    target.style.overflow = 'visible';
-    
-    if (theme === 'dark') {
-      target.style.backgroundColor = '#0b0f19';
-      target.style.padding = '24px';
-      target.style.borderRadius = '24px';
-    } else {
-      target.style.backgroundColor = '#ffffff';
-      target.style.padding = '24px';
-      target.style.borderRadius = '24px';
+  const buildTimetableExport = async () => {
+    const items = filteredScheduleItems;
+    if (!items || items.length === 0) {
+      throw new Error(lang === 'th' ? 'ไม่มีข้อมูลตารางสอนที่จะส่งออก (ลองล้างตัวกรอง)' : 'No timetable data to export (try clearing the filters)');
     }
-
-    // Temporarily disable overflow scroll on child containers inside timetable-capture-area
-    // to prevent clipped images of tables
-    const scrollContainers = target.querySelectorAll('.overflow-x-auto, .overflow-auto, [class*="overflow-"]');
-    const originalScrollStyles: { element: HTMLElement; cssText: string }[] = [];
-    scrollContainers.forEach((el) => {
-      if (el instanceof HTMLElement) {
-        originalScrollStyles.push({ element: el, cssText: el.style.cssText });
-        el.style.overflow = 'visible';
-        el.style.overflowX = 'visible';
-        el.style.width = 'auto';
-        el.style.maxWidth = 'none';
+    const parts = (semesterId || '2569-1').split('-');
+    const semLabel = parts.length === 2
+      ? (lang === 'th' ? 'ภาคเรียนที่ ' + parts[1] + '/' + parts[0] : 'Semester ' + parts[1] + '/' + parts[0])
+      : '';
+    const filters: string[] = [];
+    if (selectedTeacher !== 'All') filters.push(selectedTeacher);
+    if (selectedClass !== 'All') filters.push(selectedClass);
+    if (selectedRoom !== 'All') filters.push((lang === 'th' ? 'ห้อง ' : 'Room ') + selectedRoom);
+    if (selectedDay !== 'All') filters.push(selectedDay);
+    return renderTimetableToCanvas(
+      items.map((i) => ({
+        day: i.day,
+        period: i.period,
+        timeRange: i.timeRange,
+        subject: i.subject,
+        subjectCode: i.subjectCode,
+        teacher: i.teacher,
+        room: i.room,
+        classLevel: i.classLevel
+      })),
+      {
+        title: (lang === 'th' ? 'ตารางสอน ' : 'Timetable ') + semLabel,
+        subtitle: filters.length > 0 ? filters.join('  |  ') : (lang === 'th' ? 'ทุกครู / ทุกห้อง' : 'All teachers / all rooms'),
+        lang
       }
-    });
+    );
+  };
 
+  const exportAsImage = async () => {
+    setIsExportingImg(true);
     try {
-      const safeCss = replaceOklchInCss(getCombinedCss());
-      const canvas = await html2canvas(target, {
-        useCORS: true,
-        scale: 2,
-        backgroundColor: theme === 'dark' ? '#0b0f19' : '#ffffff',
-        width: 1200,
-        windowWidth: 1200,
-        onclone: (clonedDoc) => {
-          // Remove all existing styles/links to avoid html2canvas parsing oklch
-          const styles = clonedDoc.querySelectorAll('style');
-          styles.forEach(el => el.remove());
-          
-          const links = clonedDoc.querySelectorAll('link[rel="stylesheet"]');
-          links.forEach(el => el.remove());
-
-          // Insert our oklch-free fallback CSS
-          const styleEl = clonedDoc.createElement('style');
-          styleEl.textContent = safeCss;
-          clonedDoc.head.appendChild(styleEl);
-
-          // Replace inline style oklch as well
-          const allElements = clonedDoc.querySelectorAll('*');
-          allElements.forEach(el => {
-            const htmlEl = el as HTMLElement;
-            if (htmlEl.style && htmlEl.style.cssText) {
-              htmlEl.style.cssText = replaceOklchInCss(htmlEl.style.cssText);
-            }
-          });
-        }
+      const { canvas } = await buildTimetableExport();
+      const pngBlob = await canvasToPngBlob(canvas);
+      requestExport({
+        filename: 'schedule-' + new Date().toISOString().substring(0, 10) + '.png',
+        blob: pngBlob,
+        title: lang === 'th' ? 'ตัวอย่างตารางสอนก่อนดาวน์โหลด (PNG)' : 'Timetable preview before download (PNG)'
       });
-      
-      // Convert to Blob instead of Data URL for extreme compatibility across Safari & mobile
-      canvas.toBlob((blob) => {
-        if (!blob) return;
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.download = `schedule-${new Date().toISOString().substring(0, 10)}.png`;
-        link.href = blobUrl;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-      }, 'image/png');
-    } catch (e) {
+    } catch (e: any) {
       console.error('Error exporting image:', e);
+      reportExportError(String(e?.message || e));
     } finally {
-      // Restore original scroll styles of nested containers
-      originalScrollStyles.forEach(({ element, cssText }) => {
-        element.style.cssText = cssText;
-      });
-      // Restore original styles of main target
-      target.style.cssText = originalStyle;
       setIsExportingImg(false);
     }
   };
 
   const exportAsPDF = async () => {
-    const target = document.getElementById('timetable-capture-area');
-    if (!target) return;
     setIsExportingPdf(true);
-
-    // Save original styles
-    const originalStyle = target.style.cssText;
-    
-    // Format elegantly for PDF landscape export
-    target.style.width = '1200px';
-    target.style.maxWidth = 'none';
-    target.style.overflow = 'visible';
-    
-    if (theme === 'dark') {
-      target.style.backgroundColor = '#0b0f19';
-      target.style.padding = '24px';
-      target.style.borderRadius = '24px';
-    } else {
-      target.style.backgroundColor = '#ffffff';
-      target.style.padding = '24px';
-      target.style.borderRadius = '24px';
-    }
-
-    // Temporarily disable overflow scroll on child containers inside timetable-capture-area
-    // to prevent clipped images of tables in the PDF
-    const scrollContainers = target.querySelectorAll('.overflow-x-auto, .overflow-auto, [class*="overflow-"]');
-    const originalScrollStyles: { element: HTMLElement; cssText: string }[] = [];
-    scrollContainers.forEach((el) => {
-      if (el instanceof HTMLElement) {
-        originalScrollStyles.push({ element: el, cssText: el.style.cssText });
-        el.style.overflow = 'visible';
-        el.style.overflowX = 'visible';
-        el.style.width = 'auto';
-        el.style.maxWidth = 'none';
-      }
-    });
-
     try {
-      const safeCss = replaceOklchInCss(getCombinedCss());
-      const canvas = await html2canvas(target, {
-        useCORS: true,
-        scale: 2,
-        backgroundColor: theme === 'dark' ? '#0b0f19' : '#ffffff',
-        width: 1200,
-        windowWidth: 1200,
-        onclone: (clonedDoc) => {
-          // Remove all existing styles/links to avoid html2canvas parsing oklch
-          const styles = clonedDoc.querySelectorAll('style');
-          styles.forEach(el => el.remove());
-          
-          const links = clonedDoc.querySelectorAll('link[rel="stylesheet"]');
-          links.forEach(el => el.remove());
-
-          // Insert our oklch-free fallback CSS
-          const styleEl = clonedDoc.createElement('style');
-          styleEl.textContent = safeCss;
-          clonedDoc.head.appendChild(styleEl);
-
-          // Replace inline style oklch as well
-          const allElements = clonedDoc.querySelectorAll('*');
-          allElements.forEach(el => {
-            const htmlEl = el as HTMLElement;
-            if (htmlEl.style && htmlEl.style.cssText) {
-              htmlEl.style.cssText = replaceOklchInCss(htmlEl.style.cssText);
-            }
-          });
-        }
+      const { canvas, rowBreaks } = await buildTimetableExport();
+      const previewPng = await canvasToPngBlob(canvas);
+      requestExport({
+        filename: 'schedule-' + new Date().toISOString().substring(0, 10) + '.pdf',
+        blob: canvasToPdfBlob(canvas, rowBreaks),
+        previewImage: previewPng,
+        title: lang === 'th' ? 'ตัวอย่างตารางสอนก่อนดาวน์โหลด (PDF)' : 'Timetable preview before download (PDF)'
       });
-
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF({
-        orientation: 'landscape',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      
-      const imgWidth = 277; // Margins of 10mm on both sides (297 - 20 = 277)
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      
-      if (imgHeight > pdfHeight - 20) {
-        const scaledHeight = pdfHeight - 20;
-        const scaledWidth = (canvas.width * scaledHeight) / canvas.height;
-        const startX = (pdfWidth - scaledWidth) / 2;
-        pdf.addImage(imgData, 'PNG', startX, 10, scaledWidth, scaledHeight);
-      } else {
-        const startY = (pdfHeight - imgHeight) / 2;
-        pdf.addImage(imgData, 'PNG', 10, startY, imgWidth, imgHeight);
-      }
-
-      // Convert to blob and download robustly with an appended anchor element
-      const pdfBlob = pdf.output('blob');
-      const blobUrl = URL.createObjectURL(pdfBlob);
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = `schedule-${new Date().toISOString().substring(0, 10)}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-    } catch (e) {
+    } catch (e: any) {
       console.error('Error exporting PDF:', e);
+      reportExportError(String(e?.message || e));
     } finally {
-      // Restore original scroll styles of nested containers
-      originalScrollStyles.forEach(({ element, cssText }) => {
-        element.style.cssText = cssText;
-      });
-      // Restore original styles of main target
-      target.style.cssText = originalStyle;
       setIsExportingPdf(false);
     }
   };
@@ -662,27 +521,30 @@ export default function ScheduleViewer({
   useEffect(() => {
     const q = query(collection(db, 'schedule_swaps'), orderBy('createdAt', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      const swaps = snapshot.docs.map(doc => {
-        const data = doc.data();
-        return {
-          id: doc.id,
-          swapType: data.swapType,
-          day1: data.day1,
-          period1: data.period1,
-          item1: data.item1 || null,
-          day2: data.day2,
-          period2: data.period2,
-          item2: data.item2 || null,
-          tA: data.tA,
-          tB: data.tB,
-        };
-      }) as any[];
+      const effectiveSemesterId = semesterId || '2569-1';
+      const swaps = snapshot.docs
+        .filter(doc => (doc.data().semesterId ?? '2569-1') === effectiveSemesterId)
+        .map(doc => {
+          const data = doc.data();
+          return {
+            id: doc.id,
+            swapType: data.swapType,
+            day1: data.day1,
+            period1: data.period1,
+            item1: data.item1 || null,
+            day2: data.day2,
+            period2: data.period2,
+            item2: data.item2 || null,
+            tA: data.tA,
+            tB: data.tB,
+          };
+        }) as any[];
       setAppliedSwaps(swaps);
     }, (error) => {
       console.error("Error reading schedule_swaps from Firestore:", error);
     });
     return () => unsubscribe();
-  }, []);
+  }, [semesterId]);
   const [sandboxSwapType, setSandboxSwapType] = useState<'teacher' | 'time'>('teacher');
   const [selectedSwapDay1, setSelectedSwapDay1] = useState<string>('');
   const [selectedSwapPeriod1, setSelectedSwapPeriod1] = useState<string>('');
@@ -769,7 +631,7 @@ export default function ScheduleViewer({
       return {
         text: lang === 'th' ? 'กำลังปฏิบัติการสอน' : 'Active Teaching',
         badgeClass: theme === 'dark'
-          ? 'bg-emerald-950/40 text-emerald-450 border-emerald-900/50'
+          ? 'bg-emerald-950/40 text-emerald-400 border-emerald-900/50'
           : 'bg-emerald-50 text-emerald-700 border-emerald-100',
         ringClass: 'ring-emerald-500/15',
         bgClass: 'bg-emerald-500 text-white',
@@ -842,7 +704,7 @@ export default function ScheduleViewer({
         text: lang === 'th' ? 'เตรียมการสอน' : 'Scheduled',
         badgeClass: theme === 'dark'
           ? 'bg-slate-900 border-slate-800 text-slate-400'
-          : 'bg-slate-5 border-slate-200 text-slate-600',
+          : 'bg-slate-50 border-slate-200 text-slate-600',
         ringClass: 'ring-slate-300/10',
         bgClass: 'bg-slate-200 text-slate-500 dark:bg-slate-800',
         bulletClass: 'bg-slate-400',
@@ -871,11 +733,11 @@ export default function ScheduleViewer({
         return {
           text: lang === 'th' ? 'เตรียมการสอน' : 'Scheduled',
           badgeClass: theme === 'dark'
-            ? 'bg-amber-950/20 text-amber-455 border-amber-900/30'
-            : 'bg-amber-50 text-amber-700 border-amber-150',
+            ? 'bg-amber-950/20 text-amber-400 border-amber-900/30'
+            : 'bg-amber-50 text-amber-700 border-amber-100',
           ringClass: 'ring-amber-500/15',
           bgClass: 'bg-amber-500 text-white',
-          bulletClass: 'bg-amber-550',
+          bulletClass: 'bg-amber-500',
           icon: <Clock className="w-3.5 h-3.5 text-white" />
         };
       }
@@ -895,7 +757,7 @@ export default function ScheduleViewer({
         text: lang === 'th' ? 'เตรียมการสอน' : 'Scheduled',
         badgeClass: theme === 'dark'
           ? 'bg-indigo-950/20 text-indigo-400 border-indigo-900/30'
-          : 'bg-indigo-50 text-indigo-700 border-indigo-150',
+          : 'bg-indigo-50 text-indigo-700 border-indigo-100',
         ringClass: 'ring-indigo-500/15',
         bgClass: 'bg-indigo-500 text-white',
         bulletClass: 'bg-indigo-500',
@@ -1005,6 +867,11 @@ export default function ScheduleViewer({
       idx !== subjectCodeIdx && (h.includes('subject') || h.includes('วิชา') || h.includes('course') || (h.includes('ชื่อ') && !h.includes('ครู') && !h.includes('ผู้สอน') && !h.includes('teacher') && !h.includes('instructor')))
     );
     
+    // Non-legacy semesters: prefer the explicit 'ชื่อวิชา' column (the generic 'ชื่อ' rule would pick the teacher column 'ชื่อ-สกุล')
+    if ((semesterId || '2569-1') !== '2569-1') {
+      const preferredSubjectNameIdx = headers.findIndex((h, idx) => idx !== subjectCodeIdx && (h.includes('ชื่อวิชา') || h.includes('subject name') || h.includes('course name')));
+      if (preferredSubjectNameIdx !== -1) subjectNameIdx = preferredSubjectNameIdx;
+    }
     if (subjectNameIdx === -1) {
       if (subjectCodeIdx !== -1) {
         subjectNameIdx = headers.findIndex((h, idx) => idx !== subjectCodeIdx && h.length > 0 && !h.includes('ครู') && !h.includes('ผู้สอน') && !h.includes('teacher') && !h.includes('instructor'));
@@ -1022,6 +889,8 @@ export default function ScheduleViewer({
     }
     const roomIdx = headers.findIndex(h => h.includes('room') || h.includes('ห้อง') || h.includes('สถานที่'));
     const classIdx = headers.findIndex(h => h.includes('class') || h.includes('ชั้น') || h.includes('ระดับ') || h.includes('grade'));
+    // Non-legacy semesters: 'ประเภท' column (สอน / โฮมรูม / กิจกรรม) so only teaching periods count
+    const typeIdx = (semesterId || '2569-1') !== '2569-1' ? headers.findIndex(h => h.includes('ประเภท')) : -1;
 
     // Secondary guess mapping
     const finalDayIdx = dayIdx !== -1 ? dayIdx : 0;
@@ -1083,6 +952,14 @@ export default function ScheduleViewer({
           codeStr = match[1].trim();
           nameStr = nameStr.replace(/\([^)]+\)/, '').trim();
         }
+      }
+
+      // Non-legacy semesters: drop non-teaching rows (homeroom/activities) and the trailing '*' marker on course codes
+      if ((semesterId || '2569-1') !== '2569-1') {
+        const rowType = typeIdx !== -1 ? String(row[typeIdx] || '').trim() : '';
+        if (rowType && rowType !== 'สอน') return;
+        codeStr = codeStr.replace(/\*+\s*$/, '').trim();
+        nameStr = nameStr.replace(/\*+\s*$/, '').trim();
       }
 
       // If the row lacks any meaningful content, skip it (likely a spacer row in double spaced sheets)
@@ -1416,27 +1293,26 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "นายกิจปกรณ์ พูนศิริ" (0802) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นายกิจปกรณ์ พูนศิริ" (0802) to fully match original schedule image
     const correctedKijpakornItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '234',
-        classLevel: '1/6',
-        rawRow: [],
-        isNew: true
+        room: '222',
+        classLevel: '2/6',
+        rawRow: []
       },
       {
         day: monFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/7',
@@ -1446,8 +1322,8 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/7',
@@ -1457,8 +1333,8 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/6',
@@ -1468,31 +1344,54 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/6',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+      {
+        day: monFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'โฮมรูม',
+        subjectCode: 'โฮมรูม',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '224',
+        classLevel: '2/6',
+        rawRow: []
+      },
+
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '224',
-        classLevel: '2/6',
+        room: '222',
+        classLevel: '2/10',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '222',
+        classLevel: '2/9',
         rawRow: []
       },
       {
         day: tueFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/7',
@@ -1502,8 +1401,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/6',
@@ -1513,13 +1412,12 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
+        subjectCode: 'โฮมรูม',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '234',
-        classLevel: '1/6',
-        rawRow: [],
-        isNew: true
+        room: '-',
+        classLevel: '-',
+        rawRow: []
       },
       {
         day: tueFormat,
@@ -1532,35 +1430,25 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      {
-        day: tueFormat,
-        period: '10',
-        timeRange: '16:00 - 16:50',
-        subject: 'PLC',
-        subjectCode: 'PLC',
-        teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '-',
-        classLevel: 'PLC',
-        rawRow: []
-      },
-      // พุธ (Wednesday)
+
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '211',
-        classLevel: '2/6',
+        room: '222',
+        classLevel: '2/10',
         rawRow: []
       },
       {
         day: wedFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/6',
@@ -1570,8 +1458,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ33206',
-        subjectCode: 'อ33206',
+        subject: 'อ33205',
+        subjectCode: 'อ33205',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '6/7',
@@ -1581,8 +1469,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/7',
@@ -1592,32 +1480,54 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/6',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+      {
+        day: wedFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'โฮมรูม',
+        subjectCode: 'โฮมรูม',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '224',
+        classLevel: '2/6',
+        rawRow: []
+      },
+
+      // วันพฤหัสบดี (Thursday)
+      {
+        day: thuFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '222',
+        classLevel: '2/9',
+        rawRow: []
+      },
       {
         day: thuFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '234',
-        classLevel: '1/6',
-        rawRow: [],
-        isNew: true
+        room: '222',
+        classLevel: '2/6',
+        rawRow: []
       },
       {
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/7',
@@ -1627,8 +1537,8 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ32226',
-        subjectCode: 'อ32226',
+        subject: 'อ32225',
+        subjectCode: 'อ32225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '5/6',
@@ -1639,7 +1549,7 @@ export default function ScheduleViewer({
         period: '8',
         timeRange: '14:20 - 15:10',
         subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subjectCode: 'กิจกรรม',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '-',
         classLevel: '-',
@@ -1656,24 +1566,47 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+
+      // วันศุกร์ (Friday)
+      {
+        day: friFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '222',
+        classLevel: '2/9',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นายกิจปกรณ์ พูนศิริ',
+        room: '222',
+        classLevel: '2/10',
+        rawRow: []
+      },
       {
         day: friFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
-        room: '118',
+        room: '222',
         classLevel: '2/6',
         rawRow: []
       },
       {
         day: friFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/7',
@@ -1683,8 +1616,8 @@ export default function ScheduleViewer({
         day: friFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31226',
-        subjectCode: 'อ31226',
+        subject: 'อ31225',
+        subjectCode: 'อ31225',
         teacher: 'นายกิจปกรณ์ พูนศิริ',
         room: '118',
         classLevel: '4/6',
@@ -1703,27 +1636,15 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "นางสาวจุฑารัตน์ เกษนอก" (0801) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นางสาวจุฑารัตน์ เกษนอก" (0803) to fully match original schedule image
     const correctedJutaratItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
-      {
-        day: monFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '222',
-        classLevel: '2/9',
-        rawRow: [],
-        isNew: true
-      },
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/2',
@@ -1733,8 +1654,8 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/8',
@@ -1742,10 +1663,21 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '234',
+        classLevel: '1/4',
+        rawRow: []
+      },
+      {
+        day: monFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/7',
@@ -1762,13 +1694,14 @@ export default function ScheduleViewer({
         classLevel: '2/3',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/1',
@@ -1778,8 +1711,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/8',
@@ -1787,21 +1720,21 @@ export default function ScheduleViewer({
       },
       {
         day: tueFormat,
-        period: '4',
-        timeRange: '11:00 - 11:50',
-        subject: 'อ31236*',
-        subjectCode: 'อ31236*',
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
-        classLevel: '4/6',
+        classLevel: '1/3',
         rawRow: []
       },
       {
         day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/2',
@@ -1811,8 +1744,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'ประชุมกรรมการวิชาการ',
-        subjectCode: 'ประชุมกรรมการวิชาการ',
+        subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
+        subjectCode: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
         classLevel: '-',
@@ -1822,8 +1755,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'ประชุมกรรมการวิชาการ',
-        subjectCode: 'ประชุมกรรมการวิชาการ',
+        subject: 'พัฒนาพื้นที่',
+        subjectCode: 'พัฒนาพื้นที่',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
         classLevel: '-',
@@ -1837,27 +1770,28 @@ export default function ScheduleViewer({
         subjectCode: 'PLC',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
-        classLevel: 'PLC',
+        classLevel: '-',
         rawRow: []
       },
-      // พุธ (Wednesday)
+
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '234',
-        classLevel: '1/7',
+        room: '222',
+        classLevel: '2/3',
         rawRow: []
       },
       {
         day: wedFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/4',
@@ -1867,24 +1801,12 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/1',
         rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '222',
-        classLevel: '2/9',
-        rawRow: [],
-        isNew: true
       },
       {
         day: wedFormat,
@@ -1908,36 +1830,47 @@ export default function ScheduleViewer({
         classLevel: '2/3',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+
+      // วันพฤหัสฯ (Thursday)
       {
         day: thuFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '222',
-        classLevel: '2/9',
-        rawRow: [],
-        isNew: true
+        room: '234',
+        classLevel: '1/3',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '234',
+        classLevel: '1/7',
+        rawRow: []
       },
       {
         day: thuFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '234',
-        classLevel: '1/4',
+        room: '222',
+        classLevel: '2/3',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/8',
@@ -1958,8 +1891,8 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '-',
         classLevel: '-',
@@ -1976,13 +1909,14 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+
+      // วันศุกร์ (Friday)
       {
         day: friFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/4',
@@ -1992,8 +1926,8 @@ export default function ScheduleViewer({
         day: friFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/2',
@@ -2003,8 +1937,8 @@ export default function ScheduleViewer({
         day: friFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
         classLevel: '1/1',
@@ -2012,24 +1946,35 @@ export default function ScheduleViewer({
       },
       {
         day: friFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
         room: '234',
-        classLevel: '1/7',
+        classLevel: '1/3',
         rawRow: []
       },
       {
         day: friFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ32236*',
-        subjectCode: 'อ32236*',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวจุฑารัตน์ เกษนอก',
-        room: '231',
-        classLevel: '5/6',
+        room: '222',
+        classLevel: '2/3',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
+        teacher: 'นางสาวจุฑารัตน์ เกษนอก',
+        room: '234',
+        classLevel: '1/7',
         rawRow: []
       },
       {
@@ -2045,15 +1990,37 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "นางสาวพรทิวา ร่มรื่น" (0803) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นางสาวพรทิวา ร่มรื่น" (0804) to fully match original schedule image
     const correctedPorntivaItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
+      // วันจันทร์ (Monday)
+      {
+        day: monFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '234',
+        classLevel: '1/6',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '2',
+        timeRange: '09:20 - 10:10',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/5',
+        rawRow: []
+      },
       {
         day: monFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/7',
@@ -2063,91 +2030,65 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/8',
-        rawRow: [],
-        isNew: true
+        rawRow: []
       },
       {
         day: monFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/10',
-        rawRow: [],
-        isNew: true
+        classLevel: '2/2',
+        rawRow: []
       },
       {
         day: monFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/1',
         rawRow: []
       },
-      // อังคาร (Tuesday)
-      {
-        day: tueFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/10',
-        rawRow: [],
-        isNew: true
-      },
-      {
-        day: tueFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/3',
-        rawRow: [],
-        isNew: true
-      },
-      {
-        day: tueFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/7',
-        rawRow: []
-      },
+
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '5',
         timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/8',
-        rawRow: [],
-        isNew: true
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '234',
+        classLevel: '1/6',
+        rawRow: []
       },
       {
         day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/2',
@@ -2172,29 +2113,19 @@ export default function ScheduleViewer({
         subjectCode: 'PLC',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '-',
-        classLevel: 'PLC',
+        classLevel: '-',
         rawRow: []
       },
-      // พุธ (Wednesday)
+
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/1',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ21208',
-        subjectCode: 'อ21208',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
+        room: '234',
         classLevel: '1/6',
         rawRow: []
       },
@@ -2202,8 +2133,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/7',
@@ -2211,10 +2142,21 @@ export default function ScheduleViewer({
       },
       {
         day: wedFormat,
+        period: '5',
+        timeRange: '11:50 - 12:40',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/5',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101*',
+        subjectCode: 'อ21101*',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '234',
         classLevel: '1/10',
@@ -2224,13 +2166,12 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/3',
-        rawRow: [],
-        isNew: true
+        classLevel: '2/8',
+        rawRow: []
       },
       {
         day: wedFormat,
@@ -2243,13 +2184,25 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+      {
+        day: wedFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ22101*',
+        subjectCode: 'อ22101*',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/1',
+        rawRow: []
+      },
+
+      // วันพฤหัสบดี (Thursday)
       {
         day: thuFormat,
         period: '1',
         timeRange: '08:30 - 09:20',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '234',
         classLevel: '1/10',
@@ -2259,31 +2212,41 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/2',
+        classLevel: '2/1',
         rawRow: []
       },
       {
         day: thuFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ21207',
+        subjectCode: 'อ21207',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/3',
-        rawRow: [],
-        isNew: true
+        classLevel: '1/6',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'เตรียมสอบ ONET ม.3',
+        subjectCode: 'เตรียมสอบ ONET ม.3',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '-',
+        classLevel: '-',
+        rawRow: []
       },
       {
         day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '-',
         classLevel: '-',
@@ -2300,13 +2263,14 @@ export default function ScheduleViewer({
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+
+      // วันศุกร์ (Friday)
       {
         day: friFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
         classLevel: '2/2',
@@ -2314,34 +2278,10 @@ export default function ScheduleViewer({
       },
       {
         day: friFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/10',
-        rawRow: [],
-        isNew: true
-      },
-      {
-        day: friFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
-        teacher: 'นางสาวพรทิวา ร่มรื่น',
-        room: '222',
-        classLevel: '2/8',
-        rawRow: [],
-        isNew: true
-      },
-      {
-        day: friFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
+        subject: 'อ21101',
+        subjectCode: 'อ21101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '234',
         classLevel: '1/10',
@@ -2349,13 +2289,24 @@ export default function ScheduleViewer({
       },
       {
         day: friFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
         teacher: 'นางสาวพรทิวา ร่มรื่น',
         room: '222',
-        classLevel: '2/1',
+        classLevel: '2/5',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ22101',
+        subjectCode: 'อ22101',
+        teacher: 'นางสาวพรทิวา ร่มรื่น',
+        room: '222',
+        classLevel: '2/7',
         rawRow: []
       },
       {
@@ -3238,49 +3189,37 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "นางสาวพีรญา แคนติ" (0807) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นางสาวพีรญา แคนติ" (0808) to fully match original schedule image
     const correctedPeerayaItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
-      {
-        day: monFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/10',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/7',
-        rawRow: [],
-        isNew: true
-      },
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/6',
+        classLevel: '5/8',
         rawRow: []
       },
       {
         day: monFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '6/6',
+        rawRow: []
+      },
+      {
+        day: monFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/4',
@@ -3288,10 +3227,10 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/2',
@@ -3301,31 +3240,31 @@ export default function ScheduleViewer({
         day: monFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/1',
         rawRow: []
       },
-      // อังคาร (Tuesday)
-      {
-        day: tueFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/2',
-        rawRow: []
-      },
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/8',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/10',
@@ -3333,24 +3272,13 @@ export default function ScheduleViewer({
       },
       {
         day: tueFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/6',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/4',
+        classLevel: '6/7',
         rawRow: []
       },
       {
@@ -3358,10 +3286,21 @@ export default function ScheduleViewer({
         period: '8',
         timeRange: '14:20 - 15:10',
         subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
-        subjectCode: 'โฮมรูม',
+        subjectCode: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '-',
         classLevel: '-',
+        rawRow: []
+      },
+      {
+        day: tueFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/4',
         rawRow: []
       },
       {
@@ -3375,47 +3314,35 @@ export default function ScheduleViewer({
         classLevel: 'PLC',
         rawRow: []
       },
-      // พุธ (Wednesday)
-      {
-        day: wedFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '231',
-        classLevel: '6/7',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ32102*',
-        subjectCode: 'อ32102*',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/1',
-        rawRow: []
-      },
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/7',
-        rawRow: [],
-        isNew: true
+        classLevel: '5/10',
+        rawRow: []
+      },
+      {
+        day: wedFormat,
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/3',
+        rawRow: []
       },
       {
         day: wedFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/2',
@@ -3425,64 +3352,42 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        subjectCode: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '9',
-        timeRange: '15:10 - 16:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
-        teacher: 'นางสาวพีรญา แคนติ',
-        room: '233',
-        classLevel: '5/4',
-        rawRow: []
-      },
-      // พฤหัสบดี (Thursday)
-      {
-        day: thuFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '6/6',
         rawRow: []
       },
       {
-        day: thuFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        day: wedFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/1',
         rawRow: []
       },
+      // วันพฤหัสบดี (Thursday)
       {
         day: thuFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
-        room: '231',
-        classLevel: '6/7',
+        room: '233',
+        classLevel: '5/3',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
         classLevel: '5/10',
@@ -3490,49 +3395,81 @@ export default function ScheduleViewer({
       },
       {
         day: thuFormat,
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/1',
+        rawRow: []
+      },
+      {
+        day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '-',
         classLevel: '-',
         rawRow: []
       },
-      // ศุกร์ (Friday)
       {
-        day: friFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ33210',
-        subjectCode: 'อ33210',
+        day: thuFormat,
+        period: '9',
+        timeRange: '15:10 - 16:00',
+        subject: 'อ32101*',
+        subjectCode: 'อ32101*',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '6/6',
+        classLevel: '5/4',
+        rawRow: []
+      },
+      // วันศุกร์ (Friday)
+      {
+        day: friFormat,
+        period: '4',
+        timeRange: '11:00 - 11:50',
+        subject: 'อ33209',
+        subjectCode: 'อ33209',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '6/7',
         rawRow: []
       },
       {
         day: friFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        period: '6',
+        timeRange: '12:40 - 13:30',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/6',
+        classLevel: '5/8',
         rawRow: []
       },
       {
         day: friFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'อ32102',
-        subjectCode: 'อ32102',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
         teacher: 'นางสาวพีรญา แคนติ',
         room: '233',
-        classLevel: '5/7',
-        rawRow: [],
-        isNew: true
+        classLevel: '5/2',
+        rawRow: []
+      },
+      {
+        day: friFormat,
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ32101',
+        subjectCode: 'อ32101',
+        teacher: 'นางสาวพีรญา แคนติ',
+        room: '233',
+        classLevel: '5/3',
+        rawRow: []
       },
       {
         day: friFormat,
@@ -3547,15 +3484,15 @@ export default function ScheduleViewer({
       }
     ];
 
-    // High fidelity override for teacher "นางสาวปวีณา คอนนอก" (0808) to fully match the Semester 2/2569 timetable
+    // High fidelity override for teacher "นางสาวปวีณา คอนนอก" (0809) to fully match original schedule image
     const correctedPaveenaItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
+      // วันจันทร์ (Monday)
       {
         day: monFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/6',
@@ -3563,22 +3500,21 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '4',
-        timeRange: '11:00 - 11:50',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        period: '3',
+        timeRange: '10:10 - 11:00',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/3',
-        rawRow: [],
-        isNew: true
+        rawRow: []
       },
       {
         day: monFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/2',
@@ -3586,33 +3522,22 @@ export default function ScheduleViewer({
       },
       {
         day: monFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
-        teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
-        classLevel: '4/7',
-        rawRow: []
-      },
-      {
-        day: monFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
         subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
-        subjectCode: 'โฮมรูม',
+        subjectCode: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '-',
         classLevel: '-',
         rawRow: []
       },
-      // อังคาร (Tuesday)
+      // วันอังคาร (Tuesday)
       {
         day: tueFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/10',
@@ -3622,8 +3547,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/6',
@@ -3633,8 +3558,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/5',
@@ -3644,8 +3569,8 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/8',
@@ -3655,11 +3580,11 @@ export default function ScheduleViewer({
         day: tueFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
-        classLevel: '4/4',
+        classLevel: '4/3',
         rawRow: []
       },
       {
@@ -3684,13 +3609,13 @@ export default function ScheduleViewer({
         classLevel: 'PLC',
         rawRow: []
       },
-      // พุธ (Wednesday)
+      // วันพุธ (Wednesday)
       {
         day: wedFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/10',
@@ -3700,8 +3625,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '3',
         timeRange: '10:10 - 11:00',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/8',
@@ -3711,8 +3636,8 @@ export default function ScheduleViewer({
         day: wedFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/4',
@@ -3720,69 +3645,46 @@ export default function ScheduleViewer({
       },
       {
         day: wedFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
-        classLevel: '4/2',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        subjectCode: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
-        room: '-',
-        classLevel: '-',
+        room: '224',
+        classLevel: '4/7',
         rawRow: []
       },
       {
         day: wedFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/5',
         rawRow: []
       },
-      // พฤหัสบดี (Thursday)
+      // วันพฤหัสบดี (Thursday)
       {
         day: thuFormat,
         period: '2',
         timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/5',
         rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
-        classLevel: '4/3',
-        rawRow: [],
-        isNew: true
       },
       {
         day: thuFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ31210',
-        subjectCode: 'อ31210',
+        subject: 'อ31209',
+        subjectCode: 'อ31209',
         teacher: 'นางสาวปวีณา คอนนอก',
-        room: '223',
+        room: '224',
         classLevel: '4/7',
         rawRow: []
       },
@@ -3790,8 +3692,8 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '6',
         timeRange: '12:40 - 13:30',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/4',
@@ -3801,19 +3703,19 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '7',
         timeRange: '13:30 - 14:20',
-        subject: 'เตรียมสอบ ONET ม.3',
-        subjectCode: 'เตรียมสอบ ONET ม.3',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
-        room: '-',
-        classLevel: '-',
+        room: '223',
+        classLevel: '4/8',
         rawRow: []
       },
       {
         day: thuFormat,
         period: '8',
         timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
+        subject: 'กิจกรรม ชุมนุม กลุ่มสาระ',
+        subjectCode: 'กิจกรรม ชุมนุม กลุ่มสาระ',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '-',
         classLevel: '-',
@@ -3823,20 +3725,31 @@ export default function ScheduleViewer({
         day: thuFormat,
         period: '9',
         timeRange: '15:10 - 16:00',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101*',
+        subjectCode: 'อ31101*',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/2',
         rawRow: []
       },
-      // ศุกร์ (Friday)
+      // วันศุกร์ (Friday)
+      {
+        day: friFormat,
+        period: '1',
+        timeRange: '08:30 - 09:20',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
+        teacher: 'นางสาวปวีณา คอนนอก',
+        room: '223',
+        classLevel: '4/4',
+        rawRow: []
+      },
       {
         day: friFormat,
         period: '4',
         timeRange: '11:00 - 11:50',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/10',
@@ -3844,25 +3757,24 @@ export default function ScheduleViewer({
       },
       {
         day: friFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '7',
+        timeRange: '13:30 - 14:20',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
         classLevel: '4/3',
-        rawRow: [],
-        isNew: true
+        rawRow: []
       },
       {
         day: friFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
+        period: '8',
+        timeRange: '14:20 - 15:10',
+        subject: 'อ31101',
+        subjectCode: 'อ31101',
         teacher: 'นางสาวปวีณา คอนนอก',
         room: '223',
-        classLevel: '4/8',
+        classLevel: '4/2',
         rawRow: []
       },
       {
@@ -5549,348 +5461,6 @@ export default function ScheduleViewer({
       }
     ];
 
-    // Semester 2/2569 full timetable for teacher "นายชัชวาลย์ เทียมใหม่" (separate teacher from Mr.Christopher Shu Tanwie)
-    const correctedChatchawanItems: ScheduleItem[] = [
-      // จันทร์ (Monday)
-      {
-        day: monFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/6',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '234',
-        classLevel: '1/9',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/9',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '222',
-        classLevel: '2/5',
-        rawRow: [],
-        isNew: true
-      },
-      {
-        day: monFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '222',
-        classLevel: '2/4',
-        rawRow: []
-      },
-      {
-        day: monFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/1',
-        rawRow: []
-      },
-      // อังคาร (Tuesday)
-      {
-        day: tueFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/6',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '234',
-        classLevel: '1/3',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '6',
-        timeRange: '12:40 - 13:30',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '222',
-        classLevel: '2/4',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/7',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'โฮมรูม สวดมนต์ หน้าที่ฯ',
-        subjectCode: 'โฮมรูม',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      {
-        day: tueFormat,
-        period: '10',
-        timeRange: '16:00 - 16:50',
-        subject: 'PLC',
-        subjectCode: 'PLC',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '-',
-        classLevel: 'PLC',
-        rawRow: []
-      },
-      // พุธ (Wednesday)
-      {
-        day: wedFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/9',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '234',
-        classLevel: '1/3',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '4',
-        timeRange: '11:00 - 11:50',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/1',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ22102',
-        subjectCode: 'อ22102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '222',
-        classLevel: '2/5',
-        rawRow: [],
-        isNew: true
-      },
-      {
-        day: wedFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ21102*',
-        subjectCode: 'อ21102*',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '234',
-        classLevel: '1/9',
-        rawRow: []
-      },
-      {
-        day: wedFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        subjectCode: 'ลส.นน. บำเพ็ญฯ ยุวกาชาด',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      // พฤหัสบดี (Thursday)
-      {
-        day: thuFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/7',
-        rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '234',
-        classLevel: '1/3',
-        rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/1',
-        rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        subjectCode: 'กิจกรรมชุมนุมกลุ่มสาระ',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      {
-        day: thuFormat,
-        period: '9',
-        timeRange: '15:10 - 16:00',
-        subject: 'พัฒนาพื้นที่',
-        subjectCode: 'พัฒนาพื้นที่',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '-',
-        classLevel: '-',
-        rawRow: []
-      },
-      // ศุกร์ (Friday)
-      {
-        day: friFormat,
-        period: '1',
-        timeRange: '08:30 - 09:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '222',
-        classLevel: '2/4',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '2',
-        timeRange: '09:20 - 10:10',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/6',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '3',
-        timeRange: '10:10 - 11:00',
-        subject: 'อ31102',
-        subjectCode: 'อ31102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/7',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '5',
-        timeRange: '11:50 - 12:40',
-        subject: 'อ21102',
-        subjectCode: 'อ21102',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '234',
-        classLevel: '1/9',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '7',
-        timeRange: '13:30 - 14:20',
-        subject: 'อ22102*',
-        subjectCode: 'อ22102*',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '222',
-        classLevel: '2/5',
-        rawRow: [],
-        isNew: true
-      },
-      {
-        day: friFormat,
-        period: '8',
-        timeRange: '14:20 - 15:10',
-        subject: 'อ31102*',
-        subjectCode: 'อ31102*',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '223',
-        classLevel: '4/9',
-        rawRow: []
-      },
-      {
-        day: friFormat,
-        period: '9',
-        timeRange: '15:10 - 16:00',
-        subject: 'ซ่อมเสริม คณะสี PLC',
-        subjectCode: 'ซ่อมเสริม คณะสี PLC',
-        teacher: 'นายชัชวาลย์ เทียมใหม่',
-        room: '-',
-        classLevel: 'PLC',
-        rawRow: []
-      }
-    ];
-
     // High fidelity override for teacher "MissLi Xianling" (0816) to fully match original schedule image
     const correctedLiXianlingItems: ScheduleItem[] = [
       // วันจันทร์ (Monday)
@@ -6057,7 +5627,6 @@ export default function ScheduleViewer({
       !item.teacher.includes('0811') &&
       !item.teacher.includes('ณัชญญา') &&
       !item.teacher.includes('0812') &&
-      !item.teacher.includes('ชัชวาลย์') &&
       !item.teacher.includes('christopher') &&
       !item.teacher.includes('0813') &&
       !item.teacher.includes('shu') &&
@@ -6074,7 +5643,8 @@ export default function ScheduleViewer({
       !item.teacher.includes('0816') &&
       !item.teacher.includes('xianling')
     );
-    const finalItems = [
+    // The hard-coded corrected timetables belong to the legacy semester (2569-1) only; newer semesters use the parsed sheet rows as they are
+    const finalItems = (semesterId || '2569-1') !== '2569-1' ? items : [
       ...filteredBaseItems, 
       ...correctedPholawatItems, 
       ...correctedKijpakornItems,
@@ -6089,14 +5659,14 @@ export default function ScheduleViewer({
       ...correctedPrapanatItems,
       ...correctedNatchayaItems,
       ...correctedChristopherItems,
-      ...correctedChatchawanItems,
       ...correctedKennethItems,
       ...correctedJudyItems,
       ...correctedLiXianlingItems
     ];
 
-    return finalItems.length > 0 ? finalItems : demoScheduleItems;
-  }, [scheduleData, demoScheduleItems]);
+    // Only the legacy semester (2569-1) may fall back to the demo timetable; newer semesters never show fabricated data
+    return finalItems.length > 0 ? finalItems : ((semesterId || '2569-1') === '2569-1' ? demoScheduleItems : []);
+  }, [scheduleData, demoScheduleItems, semesterId]);
 
   // Unique filters lists
   const availableDays = useMemo(() => {
@@ -6185,6 +5755,9 @@ export default function ScheduleViewer({
       if (!selectedSwapPeriod2) setSelectedSwapPeriod2(periodsRange[1] || periodsRange[0]);
     }
   }, [daysRange, periodsRange, selectedSwapDay1, selectedSwapDay2, selectedSwapPeriod1, selectedSwapPeriod2]);
+
+  // One-tap swap: after tapping a slot on Grid A, tapping a slot on Grid B swaps immediately when it is safe
+  const [armedA, setArmedA] = useState(false);
 
   // Compute simulated items applying sequential swaps beautifully based on coordinates so that successive swaps are additive
   const simulatedScheduleItems = useMemo(() => {
@@ -6355,7 +5928,7 @@ export default function ScheduleViewer({
           : "bg-yellow-50/70 border-yellow-300 text-yellow-900 shadow-md shadow-yellow-100/30 ring-1 ring-yellow-300/30",
         unselectedClass: theme === 'dark'
           ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-yellow-300 hover:border-yellow-500/30"
-          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-yellow-50/20 hover:border-yellow-250/50 hover:text-yellow-900"
+          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-yellow-50/20 hover:border-yellow-200/50 hover:text-yellow-900"
       };
     }
     if (dLower.includes('อังคาร') || dLower.includes('tue')) {
@@ -6367,7 +5940,7 @@ export default function ScheduleViewer({
           : "bg-pink-50/70 border-pink-300 text-pink-900 shadow-md shadow-pink-100/30 ring-1 ring-pink-300/30",
         unselectedClass: theme === 'dark'
           ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-pink-300 hover:border-pink-500/30"
-          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-pink-50/20 hover:border-pink-250/50 hover:text-pink-900"
+          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-pink-50/20 hover:border-pink-200/50 hover:text-pink-900"
       };
     }
     if (dLower.includes('พุธ') || dLower.includes('wed')) {
@@ -6379,7 +5952,7 @@ export default function ScheduleViewer({
           : "bg-emerald-50/70 border-emerald-300 text-emerald-950 shadow-md shadow-[#E6F4EA]/30 ring-1 ring-emerald-300/30",
         unselectedClass: theme === 'dark'
           ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-emerald-300 hover:border-emerald-500/30"
-          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-emerald-50/25 hover:border-emerald-250/50 hover:text-emerald-900"
+          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-emerald-50/25 hover:border-emerald-200/50 hover:text-emerald-900"
       };
     }
     if (dLower.includes('พฤหัส') || dLower.includes('thu')) {
@@ -6391,7 +5964,7 @@ export default function ScheduleViewer({
           : "bg-orange-50/70 border-orange-300 text-orange-950 shadow-md shadow-[#FEF3C7]/30 ring-1 ring-orange-300/30",
         unselectedClass: theme === 'dark'
           ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-orange-300 hover:border-orange-500/30"
-          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-orange-50/20 hover:border-orange-250/50 hover:text-orange-900"
+          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-orange-50/20 hover:border-orange-200/50 hover:text-orange-900"
       };
     }
     if (dLower.includes('ศุกร์') || dLower.includes('fri')) {
@@ -6403,7 +5976,7 @@ export default function ScheduleViewer({
           : "bg-sky-50/70 border-sky-300 text-sky-950 shadow-md shadow-[#E8F0FE]/30 ring-1 ring-sky-300/30",
         unselectedClass: theme === 'dark'
           ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-sky-300 hover:border-sky-500/30"
-          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-sky-50/20 hover:border-sky-250/50 hover:text-sky-900"
+          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-sky-50/20 hover:border-sky-200/50 hover:text-sky-900"
       };
     }
     if (dLower.includes('เสาร์') || dLower.includes('sat')) {
@@ -6415,7 +5988,7 @@ export default function ScheduleViewer({
           : "bg-purple-50/70 border-purple-300 text-purple-950 shadow-md shadow-purple-100/30 ring-1 ring-purple-300/30",
         unselectedClass: theme === 'dark'
           ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-purple-300 hover:border-purple-500/30"
-          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-purple-50/20 hover:border-purple-250/50 hover:text-purple-700"
+          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-purple-50/20 hover:border-purple-200/50 hover:text-purple-700"
       };
     }
     if (dLower.includes('อาทิตย์') || dLower.includes('sun')) {
@@ -6424,16 +5997,16 @@ export default function ScheduleViewer({
         activeBorder: 'border-red-400',
         selectedClass: theme === 'dark'
           ? "bg-red-500/10 border-red-500/50 text-red-100 shadow-md shadow-red-500/5 ring-1 ring-red-500/30"
-          : "bg-red-50/70 border-red-300 text-red-950 shadow-md shadow-red-100/30 ring-1 ring-red-350/30",
+          : "bg-red-50/70 border-red-300 text-red-950 shadow-md shadow-red-100/30 ring-1 ring-red-300/30",
         unselectedClass: theme === 'dark'
           ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-red-300 hover:border-red-500/30"
-          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-red-50/20 hover:border-red-250/50 hover:text-red-700"
+          : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-red-50/20 hover:border-red-200/50 hover:text-red-700"
       };
     }
     return {
       dot: 'bg-slate-400',
       activeBorder: 'border-slate-400',
-      selectedClass: "bg-slate-150 border-slate-300 text-slate-900",
+      selectedClass: "bg-slate-100 border-slate-300 text-slate-900",
       unselectedClass: "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-50"
     };
   };
@@ -6455,7 +6028,7 @@ export default function ScheduleViewer({
   // Color dot glow generator based on standard Thai colors
   const getDayDotGlow = (day: string) => {
     const dLower = (day || '').toLowerCase();
-    if (dLower === 'all') return 'ring-slate-450/30 dark:ring-slate-550/20';
+    if (dLower === 'all') return 'ring-slate-400/30 dark:ring-slate-500/20';
     if (dLower.includes('จันทร์') || dLower.includes('mon')) return 'ring-[#F2D03B]/45';
     if (dLower.includes('อังคาร') || dLower.includes('tue')) return 'ring-[#EA8EAD]/45';
     if (dLower.includes('พุธ') || dLower.includes('wed')) return 'ring-[#4AAF7B]/45';
@@ -6473,7 +6046,7 @@ export default function ScheduleViewer({
     if (isSelected) {
       if (dLower.includes('จันทร์') || dLower.includes('mon')) {
         return theme === 'dark' 
-          ? "bg-amber-500/20 text-amber-250 border-amber-500/50 shadow-sm shadow-amber-500/10"
+          ? "bg-amber-500/20 text-amber-200 border-amber-500/50 shadow-sm shadow-amber-500/10"
           : "bg-[#F3C51A] text-slate-900 border-[#DFB007] shadow-sm shadow-yellow-500/20";
       }
       if (dLower.includes('อังคาร') || dLower.includes('tue')) {
@@ -6510,40 +6083,40 @@ export default function ScheduleViewer({
     } else {
       if (dLower.includes('จันทร์') || dLower.includes('mon')) {
         return theme === 'dark' 
-          ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-amber-250 hover:border-amber-500/30"
-          : "bg-yellow-50/20 border-slate-150 text-slate-650 hover:bg-yellow-50/50 hover:border-[#F3C51A]/40 hover:text-yellow-800";
+          ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-amber-200 hover:border-amber-500/30"
+          : "bg-yellow-50/20 border-slate-100 text-slate-600 hover:bg-yellow-50/50 hover:border-[#F3C51A]/40 hover:text-yellow-800";
       }
       if (dLower.includes('อังคาร') || dLower.includes('tue')) {
         return theme === 'dark' 
           ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-pink-300 hover:border-pink-500/30"
-          : "bg-pink-50/20 border-slate-150 text-slate-650 hover:bg-pink-50/50 hover:border-pink-400/40 hover:text-pink-700";
+          : "bg-pink-50/20 border-slate-100 text-slate-600 hover:bg-pink-50/50 hover:border-pink-400/40 hover:text-pink-700";
       }
       if (dLower.includes('พุธ') || dLower.includes('wed')) {
         return theme === 'dark' 
           ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-emerald-300 hover:border-emerald-500/30"
-          : "bg-emerald-50/20 border-slate-150 text-slate-650 hover:bg-emerald-50/50 hover:border-emerald-450/40 hover:text-emerald-700";
+          : "bg-emerald-50/20 border-slate-100 text-slate-600 hover:bg-emerald-50/50 hover:border-emerald-400/40 hover:text-emerald-700";
       }
       if (dLower.includes('พฤหัส') || dLower.includes('thu')) {
         return theme === 'dark' 
           ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-orange-300 hover:border-orange-500/30"
-          : "bg-orange-50/20 border-slate-150 text-slate-650 hover:bg-orange-50/50 hover:border-orange-400/40 hover:text-orange-850";
+          : "bg-orange-50/20 border-slate-100 text-slate-600 hover:bg-orange-50/50 hover:border-orange-400/40 hover:text-orange-800";
       }
       if (dLower.includes('ศุกร์') || dLower.includes('fri')) {
         return theme === 'dark' 
           ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-sky-300 hover:border-sky-500/30"
-          : "bg-sky-50/20 border-slate-150 text-slate-650 hover:bg-sky-50/50 hover:border-sky-400/40 hover:text-sky-700";
+          : "bg-sky-50/20 border-slate-100 text-slate-600 hover:bg-sky-50/50 hover:border-sky-400/40 hover:text-sky-700";
       }
       if (dLower.includes('เสาร์') || dLower.includes('sat')) {
         return theme === 'dark' 
           ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-fuchsia-300 hover:border-fuchsia-500/30"
-          : "bg-fuchsia-50/20 border-slate-150 text-slate-650 hover:bg-fuchsia-50/50 hover:border-fuchsia-400/40 hover:text-fuchsia-700";
+          : "bg-fuchsia-50/20 border-slate-100 text-slate-600 hover:bg-fuchsia-50/50 hover:border-fuchsia-400/40 hover:text-fuchsia-700";
       }
       if (dLower.includes('อาทิตย์') || dLower.includes('sun')) {
         return theme === 'dark' 
           ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-red-300 hover:border-red-500/30"
-          : "bg-red-50/20 border-slate-150 text-slate-650 hover:bg-red-50/50 hover:border-red-400/40 hover:text-red-700";
+          : "bg-red-50/20 border-slate-100 text-slate-600 hover:bg-red-50/50 hover:border-red-400/40 hover:text-red-700";
       }
-      return theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-50 border-slate-150 text-slate-650 hover:bg-slate-100";
+      return theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-50 border-slate-100 text-slate-600 hover:bg-slate-100";
     }
   };
 
@@ -6603,7 +6176,7 @@ export default function ScheduleViewer({
       return 'bg-yellow-50 text-amber-800 border-yellow-200 dark:bg-yellow-500/10 dark:text-yellow-400 dark:border-yellow-500/20';
     }
     if (dLower.includes('อังคาร') || dLower.includes('tue')) {
-      return 'bg-pink-50 text-pink-750 border-pink-200 dark:bg-pink-500/10 dark:text-pink-400 dark:border-pink-500/20';
+      return 'bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-500/10 dark:text-pink-400 dark:border-pink-500/20';
     }
     if (dLower.includes('พุธ') || dLower.includes('wed')) {
       return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20';
@@ -6614,7 +6187,7 @@ export default function ScheduleViewer({
     if (dLower.includes('ศุกร์') || dLower.includes('fri')) {
       return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/10 dark:text-sky-400 dark:border-sky-500/20';
     }
-    return 'bg-indigo-50 text-indigo-700 border-indigo-150 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20';
+    return 'bg-indigo-50 text-indigo-700 border-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20';
   };
 
   const handleExportExcel = () => {
@@ -6628,11 +6201,13 @@ export default function ScheduleViewer({
       'ห้องเรียน (Room)': item.room,
       'ครูผู้สอน (Teacher)': item.teacher,
     }));
-    
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Teaching Schedule");
-    XLSX.writeFile(wb, "Foreign_Schedule.xlsx");
+
+    requestExport({
+      filename: 'Foreign_Schedule.xlsx',
+      blob: objectsToXlsxBlob(dataToExport, 'Teaching Schedule'),
+      title: lang === 'th' ? 'ตัวอย่างตารางสอนก่อนดาวน์โหลด (Excel)' : 'Timetable preview before download (Excel)',
+      previewRows: objectsToRows(dataToExport)
+    });
   };
 
   return (
@@ -6664,7 +6239,7 @@ export default function ScheduleViewer({
             if (selectedDay && selectedDay !== 'All') {
               parts.push(lang === 'th' ? `วันสอน: ${formatDay(selectedDay, lang)}` : `Day: ${formatDay(selectedDay, lang)}`);
             }
-            return parts.length > 0 ? parts.join(' | ') : (lang === 'th' ? 'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ' : 'Foreign Language Department');
+            return parts.length > 0 ? parts.join(' | ') : (lang === 'th' ? 'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ' : 'Foreign Languages Department');
           })()}
         </p>
         <span className="text-[10px] text-slate-500 font-mono mt-3">
@@ -6675,8 +6250,8 @@ export default function ScheduleViewer({
       {/* Title Header Block */}
       <div className="flex flex-col md:flex-row items-center justify-between gap-6 print:hidden">
         <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-[1.2rem] bg-indigo-600 text-white flex items-center justify-center shadow-md">
-            <Calendar className="w-6 h-6 animate-pulse" />
+          <div className={cn("w-11 h-11 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-indigo-500/15 text-indigo-300" : "bg-indigo-50 text-indigo-500")}>
+            <Calendar className="w-5 h-5" />
           </div>
           <div>
             <h3 className={cn("text-xl font-black transition-colors flex items-center gap-2", theme === 'dark' ? "text-slate-100" : "text-slate-800")}>
@@ -6694,7 +6269,7 @@ export default function ScheduleViewer({
         {/* Sync Status Banner */}
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
           {!scheduleData && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-100 text-orange-850 text-[10px] font-black uppercase tracking-widest border border-orange-200 dark:bg-orange-950/20 dark:text-orange-300 dark:border-orange-900/30">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-black uppercase tracking-widest border border-orange-200 dark:bg-orange-950/20 dark:text-orange-300 dark:border-orange-900/30">
               <AlertCircle className="w-3.5 h-3.5" />
               <span>{lang === 'th' ? 'ตารางตัวอย่าง' : 'Using Demo View'}</span>
             </div>
@@ -6814,7 +6389,7 @@ export default function ScheduleViewer({
             className={cn(
               "px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none shrink-0 whitespace-nowrap",
               activeTab === 'schedule'
-                ? (theme === 'dark' ? "bg-pink-550 text-white shadow-md" : "bg-white text-pink-600 shadow-sm border border-pink-100")
+                ? (theme === 'dark' ? "bg-pink-500 text-white shadow-md" : "bg-white text-pink-600 shadow-sm border border-pink-100")
                 : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-500 hover:text-slate-800")
             )}
           >
@@ -6830,7 +6405,7 @@ export default function ScheduleViewer({
             className={cn(
               "px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none shrink-0 whitespace-nowrap",
               activeTab === 'vacancies'
-                ? (theme === 'dark' ? "bg-pink-550 text-white shadow-md" : "bg-white text-pink-600 shadow-sm border border-pink-100")
+                ? (theme === 'dark' ? "bg-pink-500 text-white shadow-md" : "bg-white text-pink-600 shadow-sm border border-pink-100")
                 : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-500 hover:text-slate-800")
             )}
           >
@@ -6846,7 +6421,7 @@ export default function ScheduleViewer({
             className={cn(
               "px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none shrink-0 whitespace-nowrap",
               activeTab === 'overlay'
-                ? (theme === 'dark' ? "bg-pink-550 text-white shadow-md" : "bg-white text-pink-600 shadow-sm border border-pink-100")
+                ? (theme === 'dark' ? "bg-pink-500 text-white shadow-md" : "bg-white text-pink-600 shadow-sm border border-pink-100")
                 : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-500 hover:text-slate-800")
             )}
           >
@@ -6935,7 +6510,7 @@ export default function ScheduleViewer({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Teacher Filter */}
               <div className="flex flex-col gap-1.5 animate-fade-in">
-                <label className="text-[10px] font-black uppercase tracking-wider text-sky-600 dark:text-sky-450 flex items-center gap-1.5 antialiased">
+                <label className="text-[10px] font-black uppercase tracking-wider text-sky-600 dark:text-sky-400 flex items-center gap-1.5 antialiased">
                   <User className="w-3.5 h-3.5" />
                   <span>{lang === 'th' ? 'ครูผู้สอน' : 'Teacher'}</span>
                 </label>
@@ -6947,7 +6522,7 @@ export default function ScheduleViewer({
                       "text-xs font-semibold px-4 pr-10 py-2.5 rounded-full border outline-none cursor-pointer transition-all w-full appearance-none",
                       theme === 'dark' 
                         ? "bg-slate-900 border-sky-900/40 text-slate-300 hover:border-sky-700/60 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/10" 
-                        : "bg-white border-sky-100 text-slate-800 hover:border-sky-250 hover:bg-sky-55/10 focus:border-sky-400 focus:ring-4 focus:ring-sky-500/5 shadow-sm"
+                        : "bg-white border-sky-100 text-slate-800 hover:border-sky-200 hover:bg-sky-50/10 focus:border-sky-400 focus:ring-4 focus:ring-sky-500/5 shadow-sm"
                     )}
                   >
                     <option value="All">{lang === 'th' ? 'ครูทุกคน' : 'All Teachers'}</option>
@@ -6965,7 +6540,7 @@ export default function ScheduleViewer({
 
               {/* Day Filter */}
               <div className="flex flex-col gap-1.5 animate-fade-in">
-                <label className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-450 flex items-center justify-between antialiased">
+                <label className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center justify-between antialiased">
                   <span className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5" />
                     <span>{lang === 'th' ? 'วันสอน' : 'Teaching Day'}</span>
@@ -6979,7 +6554,7 @@ export default function ScheduleViewer({
                       "text-xs font-semibold px-4 pr-10 py-2.5 rounded-full border outline-none cursor-pointer transition-all w-full appearance-none",
                       theme === 'dark' 
                         ? "bg-slate-900 border-emerald-900/40 text-slate-300 hover:border-emerald-700/60 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10" 
-                        : "bg-white border-emerald-100 text-slate-800 hover:border-emerald-250 hover:bg-emerald-55/10 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-500/5 shadow-sm"
+                        : "bg-white border-emerald-100 text-slate-800 hover:border-emerald-200 hover:bg-emerald-50/10 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-500/5 shadow-sm"
                     )}
                   >
                     <option value="All">{lang === 'th' ? 'ทุกวัน' : 'All Days'}</option>
@@ -6997,7 +6572,7 @@ export default function ScheduleViewer({
 
               {/* Class Filter */}
               <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-black uppercase tracking-wider text-pink-600 dark:text-pink-450 flex items-center gap-1.5 antialiased">
+                <label className="text-[10px] font-black uppercase tracking-wider text-pink-600 dark:text-pink-400 flex items-center gap-1.5 antialiased">
                   <Layers className="w-3.5 h-3.5" />
                   <span>{lang === 'th' ? 'ระดับชั้นเรียน' : 'Grade Level'}</span>
                 </label>
@@ -7008,7 +6583,7 @@ export default function ScheduleViewer({
                     "text-xs font-semibold px-4 py-2.5 rounded-full border outline-none cursor-pointer transition-all",
                     theme === 'dark' 
                       ? "bg-slate-900 border-pink-900/40 text-slate-300 hover:border-pink-700/60 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/10" 
-                      : "bg-white border-pink-100 text-slate-800 hover:border-pink-250 hover:bg-pink-55/10 focus:border-pink-400 focus:ring-4 focus:ring-pink-500/5 shadow-sm"
+                      : "bg-white border-pink-100 text-slate-800 hover:border-pink-200 hover:bg-pink-50/10 focus:border-pink-400 focus:ring-4 focus:ring-pink-500/5 shadow-sm"
                   )}
                 >
                   <option value="All">{lang === 'th' ? 'ทุกระดับชั้น' : 'All Classes'}</option>
@@ -7031,7 +6606,7 @@ export default function ScheduleViewer({
                     "text-xs font-semibold px-4 py-2.5 rounded-full border outline-none cursor-pointer transition-all",
                     theme === 'dark' 
                       ? "bg-slate-900 border-indigo-900/40 text-slate-300 hover:border-indigo-700/60 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10" 
-                      : "bg-white border-indigo-100 text-slate-800 hover:border-indigo-250 hover:bg-indigo-55/10 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/5 shadow-sm"
+                      : "bg-white border-indigo-100 text-slate-800 hover:border-indigo-200 hover:bg-indigo-50/10 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/5 shadow-sm"
                   )}
                 >
                   <option value="All">{lang === 'th' ? 'ทุกห้องเรียน' : 'All Rooms'}</option>
@@ -7055,7 +6630,7 @@ export default function ScheduleViewer({
                 exit={{ opacity: 0, scale: 0.98 }}
                 className={cn(
                   "p-8 sm:p-12 rounded-[2.5rem] border text-center flex flex-col items-center gap-6 shadow-inner",
-                  theme === 'dark' ? "bg-slate-950/20 border-slate-800/85" : "bg-pink-50/5 border-pink-101/45"
+                  theme === 'dark' ? "bg-slate-950/20 border-slate-800/85" : "bg-pink-50/5 border-pink-100/45"
                 )}
               >
                 <div className="w-16 h-16 rounded-full bg-pink-500/10 text-pink-500 flex items-center justify-center shadow-sm">
@@ -7177,7 +6752,7 @@ export default function ScheduleViewer({
                                     return (
                                       <motion.div
                                         key={sIdx}
-                                        whileHover={{ y: -3, scale: 1.04 }}
+                                        whileHover={{ y: -3, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } }}
                                         className={cn(
                                           "p-1 md:p-1.5 rounded-lg flex flex-col gap-0.5 transition-all shadow-sm hover:shadow-md text-left relative overflow-hidden w-full group duration-200",
                                           isOngoingCell
@@ -7186,15 +6761,14 @@ export default function ScheduleViewer({
                                         )}
                                       >
                                         {/* Subtle reflected light beam sweep */}
-                                        <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/20 to-transparent translate-x-[-150%] group-hover:translate-x-[150%] transition-transform duration-700 ease-out pointer-events-none" />
 
                                         <div className="flex flex-col gap-0.5">
-                                          <div className={cn("text-[9.5px] md:text-[11px] font-black tracking-tight leading-none truncate", slot.isNew ? "text-purple-600" : "text-[#0F172A] dark:text-[#0F172A]")} title={slot.subjectCode || slot.subject}>
+                                          <div className="text-[9.5px] md:text-[11px] font-black tracking-tight leading-none truncate text-[#0F172A] dark:text-[#0F172A]" title={slot.subjectCode || slot.subject}>
                                             {getSubjectCodeOnly(slot.subject, slot.subjectCode)}
                                           </div>
                                         </div>
                                         
-                                        <div className="flex flex-col gap-0.5 mt-0.5 border-t border-slate-100 dark:border-slate-150 pt-0.5">
+                                        <div className="flex flex-col gap-0.5 mt-0.5 border-t border-slate-100 dark:border-slate-100 pt-0.5">
                                           {slot.teacher && slot.teacher !== 'Unassigned' && (
                                             <div className="flex items-center gap-1 text-[8.5px] md:text-[9.5px] font-bold text-[#1E293B] dark:text-[#1E293B] leading-none mb-0.5">
                                               <User className="w-2 h-2 shrink-0 text-[#64748B] dark:text-[#64748B] hidden lg:block" />
@@ -7206,7 +6780,7 @@ export default function ScheduleViewer({
                                           <div className="flex items-center justify-between gap-1 text-[8px] md:text-[9px] font-extrabold text-[#475569] dark:text-[#475569] mt-0.5">
                                             <div className="flex items-center gap-0.5 shrink-0">
                                               <Layers className="w-2 h-2 shrink-0 text-[#64748B] dark:text-[#64748B] hidden lg:block" />
-                                              <span className={cn("truncate", slot.isNew && "text-purple-600")}>{slot.classLevel}</span>
+                                              <span className="truncate">{slot.classLevel}</span>
                                             </div>
                                             {slot.room && slot.room !== '-' && (() => {
                                               const isTeacherActive = slot.teacher && slot.teacher !== 'Unassigned' && slot.teacher.trim() !== '';
@@ -7219,7 +6793,7 @@ export default function ScheduleViewer({
                                                       : "bg-emerald-50 text-emerald-800 dark:bg-emerald-50 dark:text-emerald-800"
                                                   )}
                                                 >
-                                                  <MapPin className={cn("w-2 h-2 shrink-0 hidden lg:block", isTeacherActive ? "text-red-550" : "text-emerald-650")} />
+                                                  <MapPin className={cn("w-2 h-2 shrink-0 hidden lg:block", isTeacherActive ? "text-red-500" : "text-emerald-600")} />
                                                   <span className="truncate max-w-[28px] sm:max-w-[42px]">{slot.room}</span>
                                                 </div>
                                               );
@@ -7258,7 +6832,7 @@ export default function ScheduleViewer({
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: index * 0.02 }}
-                      whileHover={{ scale: 1.025, y: -4 }}
+                      whileHover={{ y: -4, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } }}
                       className={cn(
                         "rounded-[1.8rem] p-5 shadow-sm hover:shadow-xl hover:border-purple-300 dark:hover:border-purple-700/80 flex flex-col gap-4 relative overflow-hidden transition-all group duration-300",
                         colors.border,
@@ -7267,7 +6841,6 @@ export default function ScheduleViewer({
                       )}
                     >
                       {/* Premium Ambient Glass Light Reflection Beam */}
-                      <span className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/10 to-transparent translate-x-[-150%] group-hover:translate-x-[150%] transition-transform duration-1000 ease-out pointer-events-none" />
 
                       {/* Top Header Row of card */}
                       <div className="flex items-start justify-between gap-2.5">
@@ -7286,7 +6859,7 @@ export default function ScheduleViewer({
                           </span>
                         </div>
                         <span className={cn(
-                          "text-[9.5px] font-black px-2.5 py-1 rounded-full whitespace-nowrap border border-pink-100 bg-pink-50 text-pink-650 shadow-xs"
+                          "text-[9.5px] font-black px-2.5 py-1 rounded-full whitespace-nowrap border border-pink-100 bg-pink-50 text-pink-600 shadow-xs"
                         )}>
                           {item.classLevel}
                         </span>
@@ -7295,11 +6868,11 @@ export default function ScheduleViewer({
                       {/* Course Subject Code Only */}
                       <div className="flex items-start gap-2.5">
                         <div className="flex flex-col gap-0.5 w-full">
-                          <p className={cn("text-xs font-black leading-tight font-mono", item.isNew ? "text-purple-600" : "text-pink-650")}>
+                          <p className={cn("text-xs font-black leading-tight font-mono text-pink-600")}>
                             {getSubjectCodeOnly(item.subject, item.subjectCode)}
                           </p>
                           {item.teacher && item.teacher !== 'Unassigned' && (
-                            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-550 dark:text-slate-400 mt-1">
+                            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mt-1">
                               <span>{lang === 'th' ? 'ผู้สอน: ' : 'Instructor: '}{getCleanTeacherName(item.teacher)}</span>
                             </div>
                           )}
@@ -7332,8 +6905,8 @@ export default function ScheduleViewer({
                                className={cn(
                                  "flex items-center px-2.5 py-1 rounded-full text-[9px] font-black transition-all shadow-xs border",
                                  isTeacherActive
-                                   ? "bg-red-50 text-red-850 border-red-100"
-                                   : "bg-emerald-50 text-emerald-850 border-emerald-100"
+                                   ? "bg-red-50 text-red-800 border-red-100"
+                                   : "bg-emerald-50 text-emerald-800 border-emerald-100"
                                )}
                              >
                                <span>{lang === 'th' ? `ห้อง: ${item.room}` : `Room: ${item.room}`}</span>
@@ -7385,16 +6958,23 @@ export default function ScheduleViewer({
                   </div>
                   
                   {/* Calendar details badge */}
-                  <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-900 border border-slate-150 dark:border-slate-800.5 px-3 py-1.5 rounded-full select-none">
+                  <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800.5 px-3 py-1.5 rounded-full select-none">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                     <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
-                      {lang === 'th' ? 'สัปดาห์ปัจจุบัน (พ.ค. 2026)' : 'Active Week (May 2026)'}
+                      {(() => {
+                        const today = new Date();
+                        const thShortMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+                        const enShortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                        return lang === 'th'
+                          ? `สัปดาห์ปัจจุบัน (${thShortMonths[today.getMonth()]} ${today.getFullYear() + 543})`
+                          : `Active Week (${enShortMonths[today.getMonth()]} ${today.getFullYear()})`;
+                      })()}
                     </span>
                   </div>
                 </div>
 
                 {/* Elegant Interactive Weekly Cards Grid */}
-                <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-5 gap-3 w-full">
+                <div className="grid grid-cols-5 gap-1.5 sm:gap-3 w-full">
                   {daysRange.map(dayName => {
                     const isSelected = currentVacancyDay === dayName;
                     const dateInfo = dateInfoMap[dayName] || {
@@ -7408,32 +6988,30 @@ export default function ScheduleViewer({
                     return (
                       <motion.button
                         key={dayName}
-                        whileHover={{ y: -2 }}
-                        whileTap={{ scale: 0.97 }}
+                        whileTap={{ scale: 0.95 }}
                         onClick={() => setVacancyDay(dayName)}
                         className={cn(
-                          "relative flex flex-col items-center justify-between p-3.5 rounded-2xl border text-center transition-all cursor-pointer select-none h-28 overflow-hidden group/card",
+                          "relative flex flex-col items-center justify-center gap-1 p-1.5 sm:p-3.5 rounded-xl sm:rounded-2xl border text-center transition-all cursor-pointer select-none h-24 sm:h-28 overflow-hidden group/card",
                           isSelected
                             ? colors.selectedClass
                             : colors.unselectedClass,
                           dateInfo.isToday ? "ring-2 ring-emerald-500/70 border-emerald-400" : ""
                         )}
                       >
-                        {/* Background subtle indicator circle */}
-                        {isSelected && (
-                          <div className={cn(
-                            "absolute -top-6 -right-6 w-12 h-12 rounded-full opacity-10 transition-transform duration-500 scale-150 pointer-events-none",
-                            colors.dot
-                          )} />
-                        )}
+                        {/* Tiny colour dot: stretches into a small pill on hover / when selected */}
+                        <div className={cn(
+                          "relative h-1.5 rounded-full transition-all duration-300 ease-out opacity-80 group-hover/card:w-5 [@media(hover:none)]:w-5",
+                          isSelected ? "w-5" : "w-1.5",
+                          colors.dot
+                        )} />
 
                         {/* Short Day Name */}
-                        <span className="text-[10px] font-black tracking-widest uppercase opacity-70">
+                        <span className="relative text-[10px] font-black tracking-widest uppercase opacity-70">
                           {dateInfo.dayShort}
                         </span>
 
                         {/* Elegant prominent Date Number */}
-                        <div className="flex flex-col items-center my-1">
+                        <div className={cn("relative flex flex-col items-center overflow-hidden transition-all duration-300 ease-out", isSelected ? "max-h-14 opacity-100" : "max-h-0 opacity-0 group-hover/card:max-h-14 group-hover/card:opacity-100 [@media(hover:none)]:max-h-14 [@media(hover:none)]:opacity-100")}>
                           <span className={cn(
                             "text-2xl font-black font-mono leading-none tracking-tight",
                             isSelected ? "scale-105" : ""
@@ -7449,19 +7027,12 @@ export default function ScheduleViewer({
                         </div>
 
                         {/* Dot indicator and full month */}
-                        <div className="flex items-center gap-1.5">
-                          <span className={cn("w-2 h-2 rounded-full shadow-xs border border-white dark:border-slate-900", colors.dot)} />
+                        <div className={cn("relative flex items-center gap-1.5 overflow-hidden transition-all duration-300 ease-out", isSelected ? "max-h-6 opacity-100" : "max-h-0 opacity-0 group-hover/card:max-h-6 group-hover/card:opacity-100 [@media(hover:none)]:max-h-6 [@media(hover:none)]:opacity-100")}>
                           <span className="text-[8.5px] font-black tracking-wider uppercase opacity-65">
                             {dateInfo.monthName}
                           </span>
                         </div>
 
-                        {/* Calendar Page Top Ring accents */}
-                        <div className="absolute top-0 inset-x-0 h-1 flex justify-center gap-1.5 opacity-40 pointer-events-none">
-                          <span className="w-1.5 h-1.5 rounded-b-sm bg-slate-300 dark:bg-slate-700" />
-                          <span className="w-1.5 h-1.5 rounded-b-sm bg-slate-300 dark:bg-slate-700" />
-                          <span className="w-1.5 h-1.5 rounded-b-sm bg-slate-300 dark:bg-slate-700" />
-                        </div>
                       </motion.button>
                     );
                   })}
@@ -7470,10 +7041,10 @@ export default function ScheduleViewer({
 
               {/* Period selection row (Pill Buttons) */}
               <div className="flex flex-col gap-3">
-                <span className="text-[10px] font-black uppercase tracking-wider text-sky-600 dark:text-sky-455">
+                <span className="text-[10px] font-black uppercase tracking-wider text-sky-600 dark:text-sky-400">
                   {lang === 'th' ? '๒. เลือกคาบเรียน' : '2. Choose Period'}
                 </span>
-                <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-10 gap-2">
+                <div className="grid grid-cols-5 xl:grid-cols-10 gap-1.5 sm:gap-3">
                   {periodsRange.map(periodNum => {
                     const isSelected = vacancyPeriod === periodNum;
                     
@@ -7481,19 +7052,35 @@ export default function ScheduleViewer({
                     const periodTime = getPeriodTimeRange(periodNum);
 
                     return (
-                      <button
+                      <motion.button
                         key={periodNum}
+                        whileTap={{ scale: 0.95 }}
                         onClick={() => setVacancyPeriod(periodNum)}
                         className={cn(
-                          "px-3 py-3 rounded-2xl text-center transition-all cursor-pointer select-none active:scale-95 border flex flex-col items-center justify-center gap-1",
+                          "group/period relative flex flex-col items-center justify-center gap-1 p-1.5 sm:p-3.5 rounded-xl sm:rounded-2xl border text-center transition-all cursor-pointer select-none h-[72px] sm:h-28 overflow-hidden",
                           isSelected
-                            ? "bg-sky-500 text-white border-sky-400 shadow-sm shadow-sky-500/20"
-                            : (theme === "dark" ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-50 border-slate-150 text-slate-650 hover:bg-slate-100/80 hover:text-slate-900")
+                            ? (theme === "dark"
+                                ? "bg-sky-500/10 border-sky-500/50 text-sky-100 shadow-md shadow-sky-500/5 ring-1 ring-sky-500/30"
+                                : "bg-sky-50/70 border-sky-300 text-sky-900 shadow-md shadow-sky-100/30 ring-1 ring-sky-300/30")
+                            : (theme === "dark"
+                                ? "bg-slate-900/65 border-slate-800 text-slate-400 hover:text-sky-300 hover:border-sky-500/30"
+                                : "bg-slate-50/50 border-slate-200/80 text-slate-600 hover:bg-sky-50/30 hover:border-sky-200/60 hover:text-sky-900")
                         )}
                       >
-                        <span className="text-xs font-black">{lang === "th" ? `คาบ ${periodNum}` : `p. ${periodNum}`}</span>
-                        <span className="text-[8.5px] opacity-75 font-mono font-medium">{periodTime}</span>
-                      </button>
+                        {/* Tiny colour dot: stretches into a small pill when selected */}
+                        <div className={cn(
+                          "relative h-1.5 rounded-full bg-sky-400 transition-all duration-300 ease-out opacity-80 group-hover/period:w-5",
+                          isSelected ? "w-5" : "w-1.5"
+                        )} />
+
+                        {/* Period number only */}
+                        <span className={cn("relative text-2xl font-black leading-none tracking-tight", isSelected ? "scale-105" : "")}>{periodNum}</span>
+
+                        {/* Time appears only after the card is selected */}
+                        <div className={cn("relative overflow-hidden transition-all duration-300 ease-out", isSelected ? "max-h-10 opacity-100" : "max-h-0 opacity-0")}>
+                          <span className="flex flex-col items-center text-[9px] sm:text-[10px] leading-tight font-bold tracking-wide opacity-70 whitespace-nowrap">{String(periodTime).split(/\s*[-–—]\s*/).map((p, k) => <span key={k}>{p}</span>)}</span>
+                        </div>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -7514,7 +7101,7 @@ export default function ScheduleViewer({
                     <User className="w-5 h-5 font-bold" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h5 className={cn("text-[10.5px] xs:text-xs md:text-[11px] lg:text-xs xl:text-sm font-black truncate whitespace-nowrap", theme === "dark" ? "text-slate-100" : "text-slate-800")}>
+                    <h5 className={cn("text-[10.5px] md:text-[11px] lg:text-xs xl:text-sm font-black truncate whitespace-nowrap", theme === "dark" ? "text-slate-100" : "text-slate-800")}>
                       {lang === "th" ? "ครูที่ว่าง" : "Vacant Teachers"}
                     </h5>
                     <p className="text-[9.5px] font-bold text-slate-400 truncate whitespace-nowrap">
@@ -7545,7 +7132,7 @@ export default function ScheduleViewer({
                             {initials}
                           </div>
                           <span 
-                            className="text-[10px] xs:text-xs md:text-[10.5px] lg:text-xs font-extrabold truncate whitespace-nowrap min-w-0 flex-1 leading-none"
+                            className="text-[10px] md:text-[10.5px] lg:text-xs font-extrabold truncate whitespace-nowrap min-w-0 flex-1 leading-none"
                             title={cleanName}
                           >
                             {cleanName}
@@ -7576,7 +7163,7 @@ export default function ScheduleViewer({
                     <MapPin className="w-5 h-5 font-bold" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h5 className={cn("text-[10.5px] xs:text-xs md:text-[11px] lg:text-xs xl:text-sm font-black truncate whitespace-nowrap", theme === "dark" ? "text-slate-100" : "text-slate-800")}>
+                    <h5 className={cn("text-[10.5px] md:text-[11px] lg:text-xs xl:text-sm font-black truncate whitespace-nowrap", theme === "dark" ? "text-slate-100" : "text-slate-800")}>
                       {lang === "th" ? "ห้องเรียนที่ว่าง" : "Vacant Rooms"}
                     </h5>
                     <p className="text-[9.5px] font-bold text-slate-400 truncate whitespace-nowrap">
@@ -7621,6 +7208,20 @@ export default function ScheduleViewer({
         </div>
       ) : (() => {
         // High-fidelity validation logic within local scope
+        // One-tap swap helper (uses the validation below)
+        const quickSwap = (d1: string, p1: string, d2: string, p2: string): boolean => {
+        const i1 = simulatedScheduleItems.find(it => it.teacher === teacherA && it.day === d1 && it.period === p1) || null;
+        const i2 = simulatedScheduleItems.find(it => it.teacher === teacherB && it.day === d2 && it.period === p2) || null;
+        if (!i1 && !i2) return false;
+        const problems = getSwapValidation(sandboxSwapType, i1, d1, p1, i2, d2, p2, teacherA, teacherB, simulatedScheduleItems);
+        if (problems.length > 0) return false;
+        const effectiveSemesterId = semesterId || '2569-1';
+        const newSwap: any = { swapType: sandboxSwapType, day1: d1, period1: p1, item1: i1, day2: d2, period2: p2, item2: i2, tA: teacherA, tB: teacherB, createdAt: serverTimestamp() };
+        if (effectiveSemesterId !== '2569-1') newSwap.semesterId = effectiveSemesterId;
+        addDoc(collection(db, 'schedule_swaps'), newSwap).catch(err => { console.error('Error saving swap to Firestore:', err); });
+        return true;
+      };
+
         const getSwapValidation = (
           swapType: "teacher" | "time",
           item1: ScheduleItem | null,
@@ -7768,11 +7369,11 @@ export default function ScheduleViewer({
               theme === "dark" ? "bg-slate-950/40 border-slate-800" : "bg-white border-slate-200/80 shadow-md shadow-slate-100/35"
             )}>
               <div className="flex items-center gap-4 text-left">
-                <div className="w-12 h-12 rounded-[1.2rem] bg-pink-500/10 text-pink-550 flex items-center justify-center shrink-0">
+                <div className="w-12 h-12 rounded-[1.2rem] bg-pink-500/10 text-pink-500 flex items-center justify-center shrink-0">
                   <ArrowLeftRight className="w-6 h-6 animate-pulse" />
                 </div>
                 <div>
-                  <h4 className={cn("text-lg font-black transition-colors", theme === "dark" ? "text-slate-100" : "text-slate-850")}>
+                  <h4 className={cn("text-lg font-black transition-colors", theme === "dark" ? "text-slate-100" : "text-slate-800")}>
                     {lang === "th" ? "เทียบและสลับคาบเรียน" : "Overlay & Swap"}
                   </h4>
                   <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mt-1">
@@ -7785,7 +7386,7 @@ export default function ScheduleViewer({
               </div>
 
               <div className="flex items-center gap-2">
-                <div className="px-3.5 py-1.5 rounded-full border border-pink-200 bg-pink-50 text-pink-700 text-[10px] font-black uppercase tracking-wider dark:bg-pink-955/20 dark:text-pink-300 dark:border-pink-900/30">
+                <div className="px-3.5 py-1.5 rounded-full border border-pink-200 bg-pink-50 text-pink-700 text-[10px] font-black uppercase tracking-wider dark:bg-pink-950/20 dark:text-pink-300 dark:border-pink-900/30">
                   {lang === "th" ? "โหมดจำลองพิกัด" : "Sandbox Mode"}
                 </div>
               </div>
@@ -7794,10 +7395,10 @@ export default function ScheduleViewer({
             {/* Teacher Selection Row */}
             <div className={cn(
               "p-4 sm:p-5 md:p-6 rounded-2xl md:rounded-[2rem] border transition-all flex flex-col sm:flex-row items-center justify-center gap-4 md:gap-6 w-full max-w-4xl mx-auto",
-              theme === "dark" ? "bg-slate-950/40 border-slate-800" : "bg-white border-slate-205 shadow-sm shadow-slate-100/50"
+              theme === "dark" ? "bg-slate-950/40 border-slate-800" : "bg-white border-slate-200 shadow-sm shadow-slate-100/50"
             )}>
               <div className="flex flex-col gap-1 w-full sm:flex-1 max-w-full sm:max-w-[280px]">
-                <label className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-slate-450 truncate">
+                <label className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">
                   {lang === "th" ? "ครูผู้สอนท่านแรก (ครู A)" : "First Teacher (A)"}
                 </label>
                 <div className="relative">
@@ -7834,8 +7435,8 @@ export default function ScheduleViewer({
                   setAppliedSwaps([]); // Clear swaps as assignments are flipped
                 }}
                 className={cn(
-                  "p-2.5 sm:p-3 rounded-full border shadow-sm cursor-pointer select-none transition-all active:scale-95 hover:bg-slate-50 dark:hover:bg-slate-850 shrink-0",
-                  theme === "dark" ? "bg-slate-800 border-slate-700 text-slate-300" : "bg-white border-slate-200 text-slate-650"
+                  "p-2.5 sm:p-3 rounded-full border shadow-sm cursor-pointer select-none transition-all active:scale-95 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0",
+                  theme === "dark" ? "bg-slate-800 border-slate-700 text-slate-300" : "bg-white border-slate-200 text-slate-600"
                 )}
                 title={lang === "th" ? "สลับตำแหน่งครู" : "Swap Positions"}
               >
@@ -7843,7 +7444,7 @@ export default function ScheduleViewer({
               </button>
 
               <div className="flex flex-col gap-1 w-full sm:flex-1 max-w-full sm:max-w-[280px]">
-                <label className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-slate-450 truncate">
+                <label className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">
                   {lang === "th" ? "ครูผู้สอนท่านที่สอง (ครู B)" : "Second Teacher (B)"}
                 </label>
                 <div className="relative">
@@ -7880,7 +7481,7 @@ export default function ScheduleViewer({
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0" />
-                    <span className="text-sm font-black text-slate-850 dark:text-slate-150 truncate">
+                    <span className="text-sm font-black text-slate-800 dark:text-slate-100 truncate">
                       {lang === "th" ? `ตารางสอนจำลองครู A: ${getCleanTeacherName(teacherA)}` : `Virtual Timetable A: ${getCleanTeacherName(teacherA)}`}
                     </span>
                   </div>
@@ -7890,7 +7491,7 @@ export default function ScheduleViewer({
                 <div className="overflow-x-auto rounded-[1.8rem] border border-slate-200/60 dark:border-slate-800/80 custom-scrollbar shadow-xs">
                   <table className="w-full text-left border-collapse table-fixed min-w-[650px]">
                     <thead>
-                      <tr className="bg-slate-50/50 dark:bg-slate-950/20 border-b border-slate-150/60 dark:border-slate-850">
+                      <tr className="bg-slate-50/50 dark:bg-slate-950/20 border-b border-slate-100/60 dark:border-slate-800">
                         <th className="w-20 font-black text-[10px] uppercase tracking-wider text-slate-400 p-2.5 md:p-3">{lang === "th" ? "วัน" : "Day"}</th>
                         {periodsRange.map(periodNum => (
                           <th key={periodNum} className="text-center font-black text-[10px] uppercase tracking-wider text-slate-400 p-1">
@@ -7902,8 +7503,8 @@ export default function ScheduleViewer({
                     </thead>
                     <tbody>
                       {daysRange.map(dayName => (
-                        <tr key={dayName} className="border-b border-slate-100/50 dark:border-slate-850/50 last:border-b-0 hover:bg-slate-50/35 dark:hover:bg-slate-900/10 transition-colors">
-                          <td className="p-2 md:p-3 font-black text-[10.5px] text-slate-650 dark:text-slate-400">
+                        <tr key={dayName} className="border-b border-slate-100/50 dark:border-slate-800/50 last:border-b-0 hover:bg-slate-50/35 dark:hover:bg-slate-900/10 transition-colors">
+                          <td className="p-2 md:p-3 font-black text-[10.5px] text-slate-600 dark:text-slate-400">
                             {dayName.replace("วัน", "")}
                           </td>
                           {periodsRange.map(periodNum => {
@@ -7915,10 +7516,10 @@ export default function ScheduleViewer({
                                 key={periodNum}
                                 onClick={() => {
                                   setSelectedSwapDay1(dayName);
-                                  setSelectedSwapPeriod1(periodNum);
+                                  setSelectedSwapPeriod1(periodNum); setArmedA(true);
                                 }}
                                 className={cn(
-                                  "p-1 h-14 md:h-16 transition-all border-r border-slate-50 dark:border-slate-850/30 last:border-r-0 cursor-pointer select-none relative",
+                                  "p-1 h-14 md:h-16 transition-all border-r border-slate-50 dark:border-slate-800/30 last:border-r-0 cursor-pointer select-none relative",
                                   isSelectedSlot ? "bg-indigo-500/10 ring-2 ring-indigo-500 ring-inset" : "hover:bg-indigo-500/5"
                                 )}
                               >
@@ -7956,7 +7557,7 @@ export default function ScheduleViewer({
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-2.5 h-2.5 rounded-full bg-pink-500 shrink-0" />
-                    <span className="text-sm font-black text-slate-850 dark:text-slate-150 truncate">
+                    <span className="text-sm font-black text-slate-800 dark:text-slate-100 truncate">
                       {lang === 'th' ? `ตารางสอนจำลองครู B: ${getCleanTeacherName(teacherB)}` : `Virtual Timetable B: ${getCleanTeacherName(teacherB)}`}
                     </span>
                   </div>
@@ -7966,7 +7567,7 @@ export default function ScheduleViewer({
                 <div className="overflow-x-auto rounded-[1.8rem] border border-slate-200/60 dark:border-slate-800/80 custom-scrollbar shadow-xs">
                   <table className="w-full text-left border-collapse table-fixed min-w-[650px]">
                     <thead>
-                      <tr className="bg-slate-50/50 dark:bg-slate-950/20 border-b border-slate-150/60 dark:border-slate-850">
+                      <tr className="bg-slate-50/50 dark:bg-slate-950/20 border-b border-slate-100/60 dark:border-slate-800">
                         <th className="w-20 font-black text-[10px] uppercase tracking-wider text-slate-400 p-2.5 md:p-3">{lang === 'th' ? 'วัน' : 'Day'}</th>
                         {periodsRange.map(periodNum => (
                           <th key={periodNum} className="text-center font-black text-[10px] uppercase tracking-wider text-slate-400 p-1">
@@ -7978,8 +7579,8 @@ export default function ScheduleViewer({
                     </thead>
                     <tbody>
                       {daysRange.map(dayName => (
-                        <tr key={dayName} className="border-b border-slate-100/50 dark:border-slate-850/50 last:border-b-0 hover:bg-slate-50/35 dark:hover:bg-slate-900/10 transition-colors">
-                          <td className="p-2 md:p-3 font-black text-[10.5px] text-slate-650 dark:text-slate-400">
+                        <tr key={dayName} className="border-b border-slate-100/50 dark:border-slate-800/50 last:border-b-0 hover:bg-slate-50/35 dark:hover:bg-slate-900/10 transition-colors">
+                          <td className="p-2 md:p-3 font-black text-[10.5px] text-slate-600 dark:text-slate-400">
                             {dayName.replace('วัน', '')}
                           </td>
                           {periodsRange.map(periodNum => {
@@ -7991,10 +7592,10 @@ export default function ScheduleViewer({
                                 key={periodNum}
                                 onClick={() => {
                                   setSelectedSwapDay2(dayName);
-                                  setSelectedSwapPeriod2(periodNum);
+                                  setSelectedSwapPeriod2(periodNum); if (armedA && quickSwap(selectedSwapDay1, selectedSwapPeriod1, dayName, periodNum)) setArmedA(false);
                                 }}
                                 className={cn(
-                                  "p-1 h-14 md:h-16 transition-all border-r border-slate-50 dark:border-slate-850/30 last:border-r-0 cursor-pointer select-none",
+                                  "p-1 h-14 md:h-16 transition-all border-r border-slate-50 dark:border-slate-800/30 last:border-r-0 cursor-pointer select-none",
                                   isSelectedSlot ? "bg-pink-500/10 ring-2 ring-pink-500 ring-inset" : "hover:bg-pink-500/5"
                                 )}
                               >
@@ -8033,7 +7634,7 @@ export default function ScheduleViewer({
               )}>
                 <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                   <ArrowLeftRight className="w-5 h-5 text-pink-500" />
-                  <h5 className="text-sm font-black text-slate-850 dark:text-slate-100">
+                  <h5 className="text-sm font-black text-slate-800 dark:text-slate-100">
                     {lang === 'th' ? 'จำลองคู่เวลาการสลับสอน' : 'Swap Pairing Configuration'}
                   </h5>
                 </div>
@@ -8049,7 +7650,7 @@ export default function ScheduleViewer({
                         "p-3 rounded-xl border text-center transition-all cursor-pointer select-none font-bold text-xs flex flex-col items-center gap-1.5",
                         sandboxSwapType === 'teacher'
                           ? "bg-pink-500 text-white border-pink-400 shadow-sm"
-                          : (theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-300 hover:text-white" : "bg-white border-slate-200 text-slate-650 hover:bg-slate-50")
+                          : (theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-300 hover:text-white" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50")
                       )}
                     >
                       <span className="text-xs font-black">{lang === 'th' ? 'เทรดห้อง/สลับผู้สอน' : 'Trade Assignments'}</span>
@@ -8062,7 +7663,7 @@ export default function ScheduleViewer({
                         "p-3 rounded-xl border text-center transition-all cursor-pointer select-none font-bold text-xs flex flex-col items-center gap-1.5",
                         sandboxSwapType === 'time'
                           ? "bg-pink-500 text-white border-pink-400 shadow-sm"
-                          : (theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-300 hover:text-white" : "bg-white border-slate-200 text-slate-650 hover:bg-slate-50")
+                          : (theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-300 hover:text-white" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50")
                       )}
                     >
                       <span className="text-xs font-black">{lang === 'th' ? 'สลับช่วงเวลาคาบเรียน' : 'Swap Time Slots'}</span>
@@ -8077,7 +7678,7 @@ export default function ScheduleViewer({
                   <div className="flex flex-col gap-3 p-4 rounded-2xl bg-indigo-50/25 border border-indigo-100/50 dark:bg-indigo-950/15 dark:border-indigo-900/30">
                     <div className="flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-450">{lang === 'th' ? 'พิกัดตาราง ครู A' : 'Teacher A Slot'}</span>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">{lang === 'th' ? 'พิกัดตาราง ครู A' : 'Teacher A Slot'}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 mt-1">
@@ -8089,7 +7690,7 @@ export default function ScheduleViewer({
                       </span>
                     </div>
 
-                    <div className="mt-2 text-[10.5px] font-extrabold text-slate-600 dark:text-slate-450 border-t border-slate-250/50 dark:border-slate-800/50 pt-2 leading-tight">
+                    <div className="mt-2 text-[10.5px] font-extrabold text-slate-600 dark:text-slate-400 border-t border-slate-200/50 dark:border-slate-800/50 pt-2 leading-tight">
                       {(() => {
                         const item = simulatedScheduleItems.find(it => it.teacher === teacherA && it.day === selectedSwapDay1 && it.period === selectedSwapPeriod1);
                         if (item) {
@@ -8106,10 +7707,10 @@ export default function ScheduleViewer({
                   </div>
 
                   {/* Coordinator B */}
-                  <div className="flex flex-col gap-3 p-4 rounded-2xl bg-pink-50/25 border border-pink-100/50 dark:bg-pink-955/15 dark:border-pink-900/30">
+                  <div className="flex flex-col gap-3 p-4 rounded-2xl bg-pink-50/25 border border-pink-100/50 dark:bg-pink-950/15 dark:border-pink-900/30">
                     <div className="flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-pink-500 animate-pulse" />
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-450">{lang === 'th' ? 'พิกัดตาราง ครู B' : 'Teacher B Slot'}</span>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">{lang === 'th' ? 'พิกัดตาราง ครู B' : 'Teacher B Slot'}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 mt-1">
@@ -8121,13 +7722,13 @@ export default function ScheduleViewer({
                       </span>
                     </div>
 
-                    <div className="mt-2 text-[10.5px] font-extrabold text-slate-600 dark:text-slate-450 border-t border-slate-250/50 dark:border-slate-800/50 pt-2 leading-tight">
+                    <div className="mt-2 text-[10.5px] font-extrabold text-slate-600 dark:text-slate-400 border-t border-slate-200/50 dark:border-slate-800/50 pt-2 leading-tight">
                       {(() => {
                         const item = simulatedScheduleItems.find(it => it.teacher === teacherB && it.day === selectedSwapDay2 && it.period === selectedSwapPeriod2);
                         if (item) {
                           return (
                             <div>
-                              <span className="text-pink-650 font-extrabold">{lang === 'th' ? 'สอนวิชา: ' : 'Teaches: '}</span>
+                              <span className="text-pink-600 font-extrabold">{lang === 'th' ? 'สอนวิชา: ' : 'Teaches: '}</span>
                               {item.subjectCode} ({item.classLevel}) - {lang === 'th' ? `ห้อง ${item.room}` : `Room ${item.room}`}
                             </div>
                           );
@@ -8164,23 +7765,23 @@ export default function ScheduleViewer({
                       <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">{lang === 'th' ? '๒. การวิเคราะห์ความเข้ากันได้และตารางชน' : '2. Clash compatibility checking'}</span>
 
                       {isEmptySwap ? (
-                        <div className="p-3.5 rounded-2xl border border-slate-150 bg-slate-50 text-slate-500 text-[10.5px] font-bold dark:bg-slate-900/40 dark:border-slate-800">
+                        <div className="p-3.5 rounded-2xl border border-slate-100 bg-slate-50 text-slate-500 text-[10.5px] font-bold dark:bg-slate-900/40 dark:border-slate-800">
                           ℹ️ {lang === 'th' ? 'กรุณาเลือกคาบที่ครูท่านใดท่านหนึ่งมีตารางสอนอยู่เพื่อเริ่มเปรียบเทียบตาราง' : 'Please select at least one active class on either Teacher A or B grid to enable swap simulation.'}
                         </div>
                       ) : hasClashes ? (
-                        <div className="flex flex-col gap-2.5 p-4 rounded-2xl border border-red-150 bg-red-50/70 dark:bg-red-950/10 dark:border-red-900/30">
+                        <div className="flex flex-col gap-2.5 p-4 rounded-2xl border border-red-100 bg-red-50/70 dark:bg-red-950/10 dark:border-red-900/30">
                           <div className="flex items-center gap-2 text-red-700 dark:text-red-400 font-extrabold text-xs">
                             <AlertCircle className="w-4 h-4 shrink-0" />
                             <span>{lang === 'th' ? 'ปฏิเสธคำขอ! ตรวจพบคลิปและข้อขัดแย้งในแบบตารางสอน' : 'Clash Safety Override! Conflicts detected'}</span>
                           </div>
-                          <ul className="list-disc list-inside text-[10px] text-red-750 font-extrabold space-y-1 pl-1 text-left">
+                          <ul className="list-disc list-inside text-[10px] text-red-700 font-extrabold space-y-1 pl-1 text-left">
                             {problems.map((pb, pIdx) => (
                               <li key={pIdx}>{pb}</li>
                             ))}
                           </ul>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2.5 p-3.5 rounded-2xl border border-emerald-150 bg-emerald-50/50 dark:bg-emerald-950/10 dark:border-emerald-900/30 text-emerald-800 dark:text-emerald-400 text-xs font-black">
+                        <div className="flex items-center gap-2.5 p-3.5 rounded-2xl border border-emerald-100 bg-emerald-50/50 dark:bg-emerald-950/10 dark:border-emerald-900/30 text-emerald-800 dark:text-emerald-400 text-xs font-black">
                           <CheckCircle className="w-4.5 h-4.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                           <span>{lang === 'th' ? 'ตรวจพบสถานะ: ปลอดภัย! คู่นี้สามารถแลกเปลี่ยนชั่วโมงสอนได้ทันทีโดยไม่มีข้อขัดแย้งสะสม' : 'Safe to Swap! Real-time check confirms zero teacher, level, or room clashes.'}</span>
                         </div>
@@ -8192,7 +7793,8 @@ export default function ScheduleViewer({
                             const item1ToSwap = simulatedScheduleItems.find(it => it.teacher === teacherA && it.day === selectedSwapDay1 && it.period === selectedSwapPeriod1) || null;
                             const item2ToSwap = simulatedScheduleItems.find(it => it.teacher === teacherB && it.day === selectedSwapDay2 && it.period === selectedSwapPeriod2) || null;
                             
-                            const newSwap = {
+                            const effectiveSemesterId = semesterId || '2569-1';
+                            const newSwap: any = {
                               swapType: sandboxSwapType,
                               day1: selectedSwapDay1,
                               period1: selectedSwapPeriod1,
@@ -8205,6 +7807,10 @@ export default function ScheduleViewer({
                               createdAt: serverTimestamp()
                             };
 
+                            if (effectiveSemesterId !== '2569-1') {
+                              newSwap.semesterId = effectiveSemesterId;
+                            }
+
                             addDoc(collection(db, 'schedule_swaps'), newSwap).catch(err => {
                               console.error("Error saving swap to Firestore:", err);
                             });
@@ -8213,8 +7819,8 @@ export default function ScheduleViewer({
                           className={cn(
                             "flex-1 py-3 px-5 rounded-xl text-center font-black text-xs transition-all shadow-sm flex items-center justify-center gap-2",
                             isEmptySwap || hasClashes
-                              ? "bg-slate-150 text-slate-400 border border-slate-200 cursor-not-allowed dark:bg-slate-900 dark:border-slate-800"
-                              : "bg-pink-600 hover:bg-pink-550 text-white cursor-pointer active:scale-95"
+                              ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed dark:bg-slate-900 dark:border-slate-800"
+                              : "bg-pink-600 hover:bg-pink-500 text-white cursor-pointer active:scale-95"
                           )}
                         >
                           <ArrowLeftRight className="w-4 h-4" />
@@ -8235,7 +7841,7 @@ export default function ScheduleViewer({
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
                     <CheckCircle className="w-4.5 h-4.5 text-pink-500" />
-                    <h5 className="text-sm font-black text-slate-850 dark:text-slate-100">
+                    <h5 className="text-sm font-black text-slate-800 dark:text-slate-100">
                       {lang === 'th' ? 'แผนเสนอสลับสะสมในกล่องทดลอง' : 'Simulation Basket'}
                     </h5>
                   </div>
@@ -8243,10 +7849,13 @@ export default function ScheduleViewer({
                     <button
                       onClick={async () => {
                         try {
+                          const effectiveSemesterId = semesterId || '2569-1';
                           const snapshot = await getDocs(collection(db, 'schedule_swaps'));
                           const batch = writeBatch(db);
                           snapshot.docs.forEach((doc) => {
-                            batch.delete(doc.ref);
+                            if ((doc.data().semesterId ?? '2569-1') === effectiveSemesterId) {
+                              batch.delete(doc.ref);
+                            }
                           });
                           await batch.commit();
                         } catch (err) {
@@ -8265,10 +7874,10 @@ export default function ScheduleViewer({
                     <div className="flex flex-col gap-3 text-left">
                       {appliedSwaps.map((swap, idx) => (
                         <div 
-                          key={swap.id}
+                          key={`${swap.id || 'swap'}-${idx}`}
                           className={cn(
                             "p-3.5 rounded-2xl border text-[10.5px] leading-relaxed relative font-bold flex flex-col gap-2 text-left",
-                            theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-slate-50 border-slate-150"
+                            theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-slate-50 border-slate-100"
                           )}
                         >
                           <button
@@ -8285,7 +7894,7 @@ export default function ScheduleViewer({
                             <Trash2 className="w-4 h-4" />
                           </button>
 
-                          <div className="flex items-center gap-2 font-black text-xs text-pink-600 dark:text-pink-400 border-b border-dashed border-slate-205 pb-1.5 w-11/12 text-left">
+                          <div className="flex items-center gap-2 font-black text-xs text-pink-600 dark:text-pink-400 border-b border-dashed border-slate-200 pb-1.5 w-11/12 text-left">
                             <span>#{idx + 1}</span>
                             <span>{swap.swapType === 'teacher' ? (lang === 'th' ? 'สลับครูผู้สอน' : 'Trade Assignments') : (lang === 'th' ? 'สลับช่วงเวลาคาบ' : 'Time Shift')}</span>
                           </div>
@@ -8331,7 +7940,7 @@ export default function ScheduleViewer({
                             : 'All simulation proposals successfully written to your Clipboard!'
                           );
                         }}
-                        className="w-full py-3 px-4 rounded-xl border border-pink-200 text-pink-650 hover:bg-pink-50 dark:border-pink-900/30 dark:hover:bg-pink-950/10 font-black text-xs text-center transition-all cursor-pointer active:scale-95"
+                        className="w-full py-3 px-4 rounded-xl border border-pink-200 text-pink-600 hover:bg-pink-50 dark:border-pink-900/30 dark:hover:bg-pink-950/10 font-black text-xs text-center transition-all cursor-pointer active:scale-95"
                       >
                         {lang === 'th' ? 'คัดลอกร่างเสนอรวมเพื่อแชร์ส่งครูท่านอื่น 📋' : 'Copy All Proposals Summary 📋'}
                       </button>
@@ -8341,7 +7950,7 @@ export default function ScheduleViewer({
                       <div className="p-3 rounded-full bg-slate-50 dark:bg-slate-900">
                         <ArrowLeftRight className="w-5 h-5 text-slate-300" />
                       </div>
-                      <span className="text-xs font-bold text-slate-450">
+                      <span className="text-xs font-bold text-slate-400">
                         {lang === 'th' ? 'กล่องจำลองว่างเปล่า ตารางเรียนเสมือนด้านบนยังเป็นค่าของตารางกติกาปกติ' : 'Simulation basket is empty. Timetables above use original configurations.'}
                       </span>
                     </div>

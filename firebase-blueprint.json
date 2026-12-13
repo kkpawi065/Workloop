@@ -60,16 +60,23 @@
       },
       "required": ["swapType", "day1", "period1", "day2", "period2", "tA", "tB", "createdAt"]
     },
-    "sheets_cache": {
-      "title": "Spreadsheet Cache",
-      "description": "Cached database data from Google Sheets.",
+    "semester": {
+      "title": "Semester",
+      "description": "Semester registry document containing sheet IDs and Drive folder ID for each academic term.",
       "type": "object",
       "properties": {
-        "title": { "type": "string" },
-        "values": { "type": "array" },
-        "updatedAt": { "type": "string" }
+        "year": { "type": "integer", "description": "Academic year in Buddhist Era (e.g. 2569)" },
+        "term": { "type": "integer", "description": "Term number (1, 2, or 3)" },
+        "teacherSheetId": { "type": "string", "description": "Google Sheet ID for teacher monitoring" },
+        "studentSheetId": { "type": "string", "description": "Google Sheet ID for student feedback" },
+        "studentGid": { "type": "string", "description": "Optional GID for student feedback sheet" },
+        "scheduleSheetId": { "type": "string", "description": "Google Sheet ID for teaching schedule" },
+        "scheduleGid": { "type": "string", "description": "Optional GID for teaching schedule sheet" },
+        "studentImagesFolderId": { "type": "string", "description": "Optional Google Drive folder ID for student artifacts" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" },
+        "updatedBy": { "type": "string", "description": "Firebase UID of admin who saved the semester" }
       },
-      "required": ["title", "values"]
+      "required": ["year", "term", "teacherSheetId", "studentSheetId", "scheduleSheetId", "updatedAt", "updatedBy"]
     }
   },
   "firestore": {
@@ -89,9 +96,9 @@
       "schema": "schedule_swap",
       "description": "Collection of real-time schedule swaps across teachers and periods."
     },
-    "sheets_cache/{cacheId}": {
-      "schema": "sheets_cache",
-      "description": "Firestore backup cache of the Google Sheets data."
+    "semesters/{semesterId}": {
+      "schema": "semester",
+      "description": "Registry of school semesters, managed by admins."
     }
   }
 }

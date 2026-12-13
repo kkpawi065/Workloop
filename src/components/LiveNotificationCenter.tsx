@@ -40,9 +40,10 @@ interface LiveNotificationCenterProps {
   studentData?: SpreadsheetData | null;
   news?: any[];
   triggerGlobalToast?: (msg: string, type: 'info' | 'schedule' | 'success' | 'alert') => void;
+  semesterId?: string;
 }
 
-export default function LiveNotificationCenter({ theme, lang, teacherData, studentData, news }: LiveNotificationCenterProps) {
+export default function LiveNotificationCenter({ theme, lang, teacherData, studentData, news, semesterId }: LiveNotificationCenterProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [showPwaModal, setShowPwaModal] = useState(false);
   const [pwaPlatform, setPwaPlatform] = useState<'ios' | 'android' | 'desktop'>('ios');
@@ -55,10 +56,13 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
     try {
       const q = query(collection(db, 'schedule_swaps'), orderBy('createdAt', 'desc'), limit(15));
       const unsubscribe = onSnapshot(q, (snapshot) => {
-        const swaps = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }));
+        const effectiveSemesterId = semesterId || '2569-1';
+        const swaps = snapshot.docs
+          .map(doc => ({
+            id: doc.id,
+            ...doc.data()
+          }))
+          .filter((s: any) => (s.semesterId ?? '2569-1') === effectiveSemesterId);
         setLiveSwaps(swaps);
       }, (err) => {
         console.error("Error subscribing to schedule_swaps for notifications:", err);
@@ -67,7 +71,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
     } catch (e) {
       console.error(e);
     }
-  }, []);
+  }, [semesterId]);
 
   // List of read notification IDs in localStorage
   const [readIds, setReadIds] = useState<string[]>(() => {
@@ -282,7 +286,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
   const [toasts, setToasts] = useState<{ id: string; msg: string; type: 'info' | 'schedule' | 'success' | 'alert' }[]>([]);
 
   const addLocalToast = (msg: string, type: 'info' | 'schedule' | 'success' | 'alert') => {
-    const id = Date.now().toString();
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts(prev => [...prev, { id, msg, type }]);
     setTimeout(() => {
       removeToast(id);
@@ -415,11 +419,12 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
         {/* Dropdown overlay panel */}
         <AnimatePresence>
           {isOpen && (
-            <>
+            <React.Fragment key="notif-dropdown">
               {/* Backing dismiss overlay */}
-              <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
+              <div key="notif-backdrop" className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
 
               <motion.div 
+                key="notif-panel"
                 initial={{ opacity: 0, y: 15, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 10, scale: 0.95 }}
@@ -477,9 +482,9 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
                       <p className="text-[10px] leading-tight opacity-75">{lang === 'th' ? 'ระบบเตรียมความพร้อมสมบูรณ์แบบ!' : 'Feed is clean and synchronized.'}</p>
                     </div>
                   ) : (
-                    visibleNotifications.map((n) => (
+                    visibleNotifications.map((n, idx) => (
                       <div 
-                        key={n.id}
+                        key={`${n.id}-${idx}`}
                         onClick={() => {
                           const updated = Array.from(new Set([...readIds, n.id]));
                           saveReadIds(updated);
@@ -522,7 +527,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
                   {lang === 'th' ? 'อัปเดตแบบเรียลไทม์จากระบบสเปรดชีต Google Sheets' : 'Real-time sync integrated using Google Sheets'}
                 </div>
               </motion.div>
-            </>
+            </React.Fragment>
           )}
         </AnimatePresence>
       </div>
@@ -601,7 +606,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
                         onClick={() => setPwaPlatform(plat)}
                         className={`flex-1 py-2.5 rounded-xl font-black text-[11px] uppercase tracking-widest transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                           pwaPlatform === plat
-                            ? 'bg-gradient-to-r from-pink-400 to-purple-500 text-white shadow-sm'
+                            ? 'bg-purple-600 text-white shadow-sm'
                             : 'text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                         }`}
                       >
@@ -670,7 +675,7 @@ export default function LiveNotificationCenter({ theme, lang, teacherData, stude
 
                     <button
                       onClick={simulatePwaInstalled}
-                      className="px-5 py-2.5 bg-gradient-to-r from-pink-500 via-purple-500 to-indigo-600 text-white rounded-xl font-black text-xs uppercase tracking-wider shadow-md hover:shadow-lg active:scale-95 transition-all"
+                      className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-black text-xs uppercase tracking-wider shadow-md hover:shadow-lg active:scale-95 transition-all cursor-pointer"
                     >
                       {lang === 'th' ? 'เพิ่มลงหน้าจอหลักทันที 📲' : 'Simulate Add Shortcut 📲'}
                     </button>

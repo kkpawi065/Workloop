@@ -3,7 +3,10 @@
   "appId": "1:934716299363:web:edbc6115033548d110c056",
   "apiKey": "AIzaSyDxi1ga_8YGjeNHBavotyhBjUhK_Q1EeUc",
   "authDomain": "youthful-kit-0cf5x.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-workloop-de3407ad-b4bb-4a56-a1cc-46277c77fe1b",
   "storageBucket": "youthful-kit-0cf5x.firebasestorage.app",
   "messagingSenderId": "934716299363",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "934716299363-5um081jnkcjno2lpjr4fuvfr8f22liq2.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

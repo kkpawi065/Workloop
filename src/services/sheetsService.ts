@@ -1,5 +1,6 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { getAuthHeaders } from '../lib/firebase';
+import { cleanSemesterText } from '../lib/utils';
+import { LEGACY_SEMESTER_ID } from '../constants/semesters';
 
 export interface SpreadsheetData {
   title: string;
@@ -11,9 +12,27 @@ export interface SpreadsheetData {
   cachedAt?: number;
 }
 
-export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: string, gid?: string, force?: boolean): Promise<SpreadsheetData | null> => {
+const sanitizeData = (data: SpreadsheetData | null): SpreadsheetData | null => {
+  if (!data) return null;
+  return {
+    ...data,
+    title: cleanSemesterText(data.title),
+    values: data.values ? data.values.map(row => 
+      Array.isArray(row) ? row.map(cell => cleanSemesterText(cell)) : []
+    ) : []
+  };
+};
+
+const rawFetchSpreadsheetData = async (
+  accessToken: string,
+  spreadsheetId: string,
+  gid?: string,
+  force?: boolean,
+  kind?: 'teacher' | 'student' | 'schedule',
+  semesterId?: string
+): Promise<SpreadsheetData | null> => {
+  const isBuiltInSemester = semesterId ? semesterId === LEGACY_SEMESTER_ID : true;
   const cacheKey = `g_sheet_cache_${spreadsheetId}${gid ? `_${gid}` : ''}`;
-  const docId = `${spreadsheetId}${gid ? `_${gid}` : ''}`;
   
   // Helper to read from localStorage cache
   const getCachedData = (): SpreadsheetData | null => {
@@ -43,61 +62,6 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
       console.warn('Error saving to localStorage cache:', err);
     }
   };
-
-  // Helper to read from Firestore cache
-  const getFirestoreCachedData = async (): Promise<SpreadsheetData | null> => {
-    try {
-      const docRef = doc(db, 'sheets_cache', docId);
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        const cached = docSnap.data();
-        if (cached && Array.isArray(cached.values)) {
-          return {
-            title: cached.title || 'Document',
-            values: cached.values,
-            isCached: true,
-            isMock: false
-          };
-        }
-      }
-    } catch (err) {
-      console.warn('Error reading from Firestore cache:', err);
-    }
-    return null;
-  };
-
-  // Helper to write to Firestore cache
-  const setFirestoreCachedData = async (data: SpreadsheetData) => {
-    try {
-      const docRef = doc(db, 'sheets_cache', docId);
-      await setDoc(docRef, {
-        title: data.title || '',
-        values: data.values || [],
-        updatedAt: new Date().toISOString()
-      });
-    } catch (err) {
-      console.warn('Error saving to Firestore cache:', err);
-    }
-  };
-
-  // Check if guest token - if yes, skip Google Sheets API and load cached data
-  if (accessToken === "GUEST_SESSION_TOKEN") {
-    console.log(`Guest token detected. Fetching ${spreadsheetId} directly from Firestore cache...`);
-    const firestoreData = await getFirestoreCachedData();
-    if (firestoreData) {
-      return firestoreData;
-    }
-    const cachedData = getCachedData();
-    if (cachedData) {
-      return cachedData;
-    }
-    const mockSpreadsheet = getDefaultMockSpreadsheet(spreadsheetId, gid);
-    return {
-      ...mockSpreadsheet,
-      isMock: true,
-      isCached: false
-    };
-  }
 
   // Client-side fetch with retry helper (handles network failures / Too Many Requests status)
   const fetchWithRetry = async (url: string, options: RequestInit, retries = 3, delay = 800): Promise<Response> => {
@@ -131,8 +95,12 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
     if (force) {
       url += (gid ? '&' : '?') + 'force=true&_cb=' + Date.now();
     }
+    const authHeaders = await getAuthHeaders();
     const res = await fetchWithRetry(url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        ...authHeaders
+      },
     });
     
     const text = await res.text();
@@ -164,20 +132,17 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
         errorMessage = text;
       }
 
-      const isAuthError = res.status === 401 || res.status === 403 || errorMessage.toLowerCase().includes("invalid authentication") || errorMessage.toLowerCase().includes("expired") || errorMessage.toLowerCase().includes("credentials");
-
-      // TRY FIRESTORE CACHE FIRST ON ERROR
-      const firestoreData = await getFirestoreCachedData();
-      if (firestoreData) {
-        console.warn(`Fetch to Google Sheets failed (${errorMessage}). Falling back to global Firestore cache.`);
+      // If the server answers 401 or 403, show the session-expired / auth-error state instead of silently using stale data
+      if (res.status === 401 || res.status === 403) {
         return {
-          ...firestoreData,
-          isCached: true,
-          isMock: false,
-          isAuthError,
-          error: errorMessage
+          title: '',
+          values: [],
+          isAuthError: true,
+          error: errorMessage || 'Session expired or unauthorized. Please re-authenticate.'
         };
       }
+
+      const isAuthError = errorMessage.toLowerCase().includes("invalid authentication") || errorMessage.toLowerCase().includes("expired") || errorMessage.toLowerCase().includes("credentials");
 
       // GRACEFUL FALLBACK TO CLIENT CACHE ON FAIL / RATE EXCEEDED
       const cachedData = getCachedData();
@@ -192,12 +157,22 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
         };
       }
 
-      // Defensive fallback to beautiful realistic offline mock data to avoid any application crash
-      console.warn(`Spreadsheet fetch failed: ${errorMessage}. Falling back to default mock spreadsheet.`);
-      const mockSpreadsheet = getDefaultMockSpreadsheet(spreadsheetId, gid);
+      // Defensive fallback to sample mock data ONLY for built-in semester 2569-1
+      if (isBuiltInSemester) {
+        console.warn(`Spreadsheet fetch failed: ${errorMessage}. Falling back to default mock spreadsheet.`);
+        const mockSpreadsheet = getDefaultMockSpreadsheet(kind);
+        return {
+          ...mockSpreadsheet,
+          isMock: true,
+          isCached: false,
+          isAuthError,
+          error: errorMessage
+        };
+      }
       return {
-        ...mockSpreadsheet,
-        isMock: true,
+        title: '',
+        values: [],
+        isMock: false,
         isCached: false,
         isAuthError,
         error: errorMessage
@@ -207,8 +182,6 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
     if (data && Array.isArray(data.values)) {
       // Save successful response data to local cache
       setCachedData(data);
-      // Save to global Firestore cache in the background
-      setFirestoreCachedData(data).catch(err => console.warn('Background Firestore cache write error:', err));
       return {
         ...data,
         cachedAt: Date.now(),
@@ -220,12 +193,6 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
     // If it's OK but no valid JSON data values found, try fallback
     console.warn('Received non-JSON response with status OK:', text.substring(0, 100));
     
-    // Try Firestore Cache first
-    const firestoreData = await getFirestoreCachedData();
-    if (firestoreData) {
-      return firestoreData;
-    }
-
     const cachedData = getCachedData();
     if (cachedData) {
       return {
@@ -234,10 +201,19 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
         isMock: false
       };
     }
-    const mockSpreadsheet = getDefaultMockSpreadsheet(spreadsheetId, gid);
+    if (isBuiltInSemester) {
+      const mockSpreadsheet = getDefaultMockSpreadsheet(kind);
+      return {
+        ...mockSpreadsheet,
+        isMock: true,
+        isCached: false,
+        error: "Non-JSON response structure received"
+      };
+    }
     return {
-      ...mockSpreadsheet,
-      isMock: true,
+      title: '',
+      values: [],
+      isMock: false,
       isCached: false,
       error: "Non-JSON response structure received"
     };
@@ -245,28 +221,6 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
     console.warn('Error fetching spreadsheet data (graceful fallback active):', error);
     const isAuthError = error.message?.includes("401") || error.message?.includes("403");
     
-    // Try Firestore Cache first
-    try {
-      const docRef = doc(db, 'sheets_cache', `${spreadsheetId}${gid ? `_${gid}` : ''}`);
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        const cached = docSnap.data();
-        if (cached && Array.isArray(cached.values)) {
-          console.warn('Returning cached data from Firestore due to fetch exception:', error.message);
-          return {
-            title: cached.title || 'Document',
-            values: cached.values,
-            isCached: true,
-            isMock: false,
-            isAuthError,
-            error: error.message
-          };
-        }
-      }
-    } catch (fsErr) {
-      console.warn("Failed to query Firestore cache on exception:", fsErr);
-    }
-
     // GRACEFUL FALLBACK TO CACHE ON EXCEPTION
     const cachedData = getCachedData();
     if (cachedData) {
@@ -279,11 +233,21 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
         error: error.message
       };
     }
-    console.warn('Returning default mock spreadsheet due to fetch exception:', error.message);
-    const mockSpreadsheet = getDefaultMockSpreadsheet(spreadsheetId, gid);
+    if (isBuiltInSemester) {
+      console.warn('Returning default mock spreadsheet due to fetch exception:', error.message);
+      const mockSpreadsheet = getDefaultMockSpreadsheet(kind);
+      return {
+        ...mockSpreadsheet,
+        isMock: true,
+        isCached: false,
+        isAuthError,
+        error: error.message
+      };
+    }
     return {
-      ...mockSpreadsheet,
-      isMock: true,
+      title: '',
+      values: [],
+      isMock: false,
       isCached: false,
       isAuthError,
       error: error.message
@@ -291,12 +255,20 @@ export const fetchSpreadsheetData = async (accessToken: string, spreadsheetId: s
   }
 };
 
-const getDefaultMockSpreadsheet = (spreadsheetId: string, gid?: string): SpreadsheetData => {
-  const teacherId = '1evNW1UcflWMYAlwB8bFkGXiLyPilTamkph1sLTVycPU';
-  const studentId = '1sUF9nS8f4zkQ9GldUVcU82q0a7Eh83jidLYBamERcI4';
-  const scheduleId = '13wfOLqX81c6GAU81KpwZIgZFWIhIdQtc';
+export const fetchSpreadsheetData = async (
+  accessToken: string,
+  spreadsheetId: string,
+  gid?: string,
+  force?: boolean,
+  kind?: 'teacher' | 'student' | 'schedule',
+  semesterId?: string
+): Promise<SpreadsheetData | null> => {
+  const result = await rawFetchSpreadsheetData(accessToken, spreadsheetId, gid, force, kind, semesterId);
+  return sanitizeData(result);
+};
 
-  if (spreadsheetId === teacherId) {
+const getDefaultMockSpreadsheet = (kind?: 'teacher' | 'student' | 'schedule'): SpreadsheetData => {
+  if (kind === 'teacher' || (!kind)) {
     // Return mock teacher database
     return {
       title: "Teacher Performance Evaluation Data",
@@ -357,7 +329,7 @@ const getDefaultMockSpreadsheet = (spreadsheetId: string, gid?: string): Spreads
         ["2026-06-05 11:00:00", "นางสาวสมหญิง แก้วงาม", "Teacher Mary", "ม.5/2", "ดีมาก", "ดีมาก", "ดีมาก", "ดีมาก", "ดีมาก", "Magnificent teaching method and active games."]
       ]
     };
-  } else if (spreadsheetId === studentId) {
+  } else if (kind === 'student') {
     // Return mock student database
     return {
       title: "Student Feedback Data",
@@ -388,7 +360,7 @@ const getDefaultMockSpreadsheet = (spreadsheetId: string, gid?: string): Spreads
         ["2026-06-08 15:25:00", "English", "เด็กหญิงวิภา", "ม.5/1", "Teacher Mary", "ดีมาก", "ดีมาก", "ดีมาก", "ดีมาก", "ดีมาก", "ดีมาก", "ดีมาก", "ดีมาก", "Teacher Mary makes English very easy and interesting."]
       ]
     };
-  } else if (spreadsheetId === scheduleId) {
+  } else if (kind === 'schedule') {
     return {
       title: "Class Schedule Master Info",
       values: [

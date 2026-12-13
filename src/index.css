@@ -1,9 +1,12 @@
-@import url('https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&family=Mali:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&family=Mali:wght@400;500;600&family=Sarabun:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
+
+/* Tailwind v4: make dark: utilities follow the app's own theme toggle (.dark on <html>) instead of the device's dark-mode setting */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Quicksand", "Mali", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "Quicksand", "Mali", ui-sans-serif, system-ui, sans-serif;
 }
 
 body {
@@ -13,12 +16,12 @@ body {
   flex-direction: column;
   overflow: hidden;
   background: 
-    radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.9) 0%, transparent 40%),
-    radial-gradient(circle at 10% 50%, rgba(244, 114, 182, 0.45) 0%, transparent 45%),
-    radial-gradient(circle at 95% 45%, rgba(252, 165, 203, 0.5) 0%, transparent 45%),
-    radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.4) 0%, transparent 40%),
-    radial-gradient(circle at 5% 95%, rgba(147, 51, 234, 0.25) 0%, transparent 35%),
-    linear-gradient(135deg, #ffd3ec 0%, #ebd7fd 45%, #d1e2ff 100%) !important;
+    radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.94) 0%, transparent 42%),
+    radial-gradient(circle at 10% 50%, rgba(244, 114, 182, 0.23) 0%, transparent 45%),
+    radial-gradient(circle at 95% 45%, rgba(252, 165, 203, 0.26) 0%, transparent 45%),
+    radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.21) 0%, transparent 40%),
+    radial-gradient(circle at 5% 95%, rgba(147, 51, 234, 0.13) 0%, transparent 35%),
+    linear-gradient(135deg, #fff0f8 0%, #f7effe 45%, #edf4ff 100%) !important;
   color: #0a0f1d; /* Elite, ultra-deep dark slate for perfect premium light readability */
   font-family: var(--font-sans);
   transition: background 0.5s ease;
@@ -26,12 +29,12 @@ body {
 
 .dark body {
   background: 
-    radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.08) 0%, transparent 40%),
-    radial-gradient(circle at 10% 50%, rgba(244, 114, 182, 0.25) 0%, transparent 45%),
-    radial-gradient(circle at 95% 45%, rgba(252, 165, 203, 0.2) 0%, transparent 45%),
-    radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.3) 0%, transparent 40%),
-    radial-gradient(circle at 5% 95%, rgba(147, 51, 234, 0.22) 0%, transparent 35%),
-    linear-gradient(135deg, #180922 0%, #110d29 45%, #051428 100%) !important;
+    radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.06) 0%, transparent 40%),
+    radial-gradient(circle at 10% 50%, rgba(244, 114, 182, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 95% 45%, rgba(252, 165, 203, 0.11) 0%, transparent 45%),
+    radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.17) 0%, transparent 40%),
+    radial-gradient(circle at 5% 95%, rgba(147, 51, 234, 0.12) 0%, transparent 35%),
+    linear-gradient(135deg, #1d0d2a 0%, #161335 45%, #0a1b33 100%) !important;
   color: #ffffff !important;
 }
 
@@ -150,21 +153,21 @@ body {
   .rounded-\[2\.5rem\]:not(button),
   .rounded-3xl:not(button),
   .rounded-2xl:not(button):not(select):not(input) {
-    background-color: rgba(255, 255, 255, 0.42) !important;
-    backdrop-filter: blur(20px) saturate(160%) !important;
-    -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
-    border-color: rgba(255, 255, 255, 0.65) !important;
-    box-shadow: 0 8px 32px rgba(236, 72, 153, 0.05), 
-                inset 1px 1px 2px rgba(255, 255, 255, 0.8),
-                inset -1px -1px 2px rgba(255, 255, 255, 0.2) !important;
+    background-color: rgba(255, 255, 255, 0.34) !important;
+    backdrop-filter: blur(18px) saturate(155%) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(155%) !important;
+    border-color: rgba(255, 255, 255, 0.55) !important;
+    box-shadow: 0 8px 32px rgba(236, 72, 153, 0.04), 
+                inset 1px 1px 2px rgba(255, 255, 255, 0.72),
+                inset -1px -1px 2px rgba(255, 255, 255, 0.18) !important;
   }
 
   /* Specific select and inputs inside white fields */
   select, input:not([type="checkbox"]):not([type="radio"]), textarea {
-    background-color: rgba(255, 255, 255, 0.5) !important;
+    background-color: rgba(255, 255, 255, 0.4) !important;
     backdrop-filter: blur(8px) !important;
     -webkit-backdrop-filter: blur(8px) !important;
-    border-color: rgba(255, 255, 255, 0.55) !important;
+    border-color: rgba(255, 255, 255, 0.48) !important;
   }
 }
 
@@ -176,19 +179,19 @@ body {
   .rounded-\[2\.5rem\]:not(button),
   .rounded-3xl:not(button),
   .rounded-2xl:not(button):not(select):not(input) {
-    background-color: rgba(15, 23, 42, 0.45) !important; /* Semi-transparent slate-900 for clear acrylic */
-    backdrop-filter: blur(24px) saturate(160%) !important;
-    -webkit-backdrop-filter: blur(24px) saturate(160%) !important;
-    border-color: rgba(255, 255, 255, 0.1) !important;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.30),
-                inset 1px 1px 1px rgba(255, 255, 255, 0.08),
-                inset -1px -1px 1px rgba(0, 0, 0, 0.25) !important;
+    background-color: rgba(15, 23, 42, 0.36) !important; /* Semi-transparent slate-900 for clearer acrylic */
+    backdrop-filter: blur(20px) saturate(155%) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(155%) !important;
+    border-color: rgba(255, 255, 255, 0.09) !important;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.26),
+                inset 1px 1px 1px rgba(255, 255, 255, 0.07),
+                inset -1px -1px 1px rgba(0, 0, 0, 0.22) !important;
   }
 
   /* Secondary inputs/selects on dark dashboards */
   .bg-slate-800,
   select, input:not([type="checkbox"]):not([type="radio"]), textarea {
-    background-color: rgba(30, 41, 59, 0.15) !important;
+    background-color: rgba(30, 41, 59, 0.12) !important;
     backdrop-filter: blur(8px) !important;
     -webkit-backdrop-filter: blur(8px) !important;
     border-color: rgba(255, 255, 255, 0.05) !important;
@@ -197,20 +200,79 @@ body {
 
 /* Base Acrylic Helper Panels */
 .glass-panel {
-  backdrop-filter: blur(16px) saturate(160%) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(160%) !important;
+  backdrop-filter: blur(14px) saturate(155%) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(155%) !important;
 }
 
 :not(.dark) .glass-panel {
-  background-color: rgba(255, 255, 255, 0.2) !important;
-  border-color: rgba(255, 255, 255, 0.5) !important;
-  box-shadow: 0 8px 32px rgba(31, 38, 135, 0.04), inset 1px 1px 0px rgba(255, 255, 255, 0.6) !important;
+  background-color: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.44) !important;
+  box-shadow: 0 8px 32px rgba(31, 38, 135, 0.035), inset 1px 1px 0px rgba(255, 255, 255, 0.55) !important;
 }
 
 .dark .glass-panel {
-  background-color: rgba(15, 23, 42, 0.18) !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2), inset 1px 1px 0px rgba(255, 255, 255, 0.05) !important;
+  background-color: rgba(15, 23, 42, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18), inset 1px 1px 0px rgba(255, 255, 255, 0.04) !important;
+}
+
+/* Popups, toasts, notification cards and drawers: fully solid, readable surfaces.
+   Marked with data-popup. The doubled :not(.dark) raises specificity so these beat the acrylic rules above
+   (inline backgrounds lose to those !important rules). */
+:not(.dark):not(.dark) [data-popup] {
+  background-color: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: rgba(196, 181, 253, 0.6) !important;
+  box-shadow: 0 18px 50px rgba(76, 29, 149, 0.25) !important;
+  opacity: 1 !important;
+}
+.dark.dark [data-popup] {
+  background-color: #0f172a !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: rgba(148, 163, 184, 0.28) !important;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6) !important;
+  opacity: 1 !important;
+}
+:not(.dark):not(.dark) [data-popup="dark"] {
+  background-color: #0f172a !important;
+  border-color: rgba(148, 163, 184, 0.28) !important;
+}
+:not(.dark):not(.dark) [data-popup="alert"] {
+  background-color: #fff1f2 !important;
+  border-color: #fda4af !important;
+}
+.dark.dark [data-popup="alert"] {
+  background-color: #3b0d17 !important;
+  border-color: rgba(251, 113, 133, 0.5) !important;
+}
+/* cards inside popups: soft tint on the solid panel, no see-through blur */
+:not(.dark):not(.dark) [data-popup] :is(.rounded-xl, .rounded-2xl, .rounded-3xl, .rounded-\[2rem\], .rounded-\[2\.5rem\]):not(button):not(select):not(input) {
+  background-color: rgba(124, 58, 237, 0.06) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+.dark.dark [data-popup] :is(.rounded-xl, .rounded-2xl, .rounded-3xl, .rounded-\[2rem\], .rounded-\[2\.5rem\]):not(button):not(select):not(input) {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+/* AI chatbot panel: solid background so the page never shows through */
+:not(.dark):not(.dark) [data-solid="chat"] {
+  background-color: #fdfbff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: rgba(196, 181, 253, 0.6) !important;
+}
+.dark.dark [data-solid="chat"] {
+  background-color: #120f26 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: rgba(88, 28, 135, 0.45) !important;
 }
 
 /* Custom Scrollbar Styling - Craft Selection Cotton Candy & Candy Glow (ชมพู-ม่วงพาสเทล) */
@@ -347,3 +409,47 @@ html {
     border-radius: 1.2rem !important;
   }
 }
+
+/* Loading screen: rolling eyes (Uiverse.io by doniaskima, adapted) */
+.wl-eyes{display:inline-flex;gap:10px;margin:6px 0 4px}
+.wl-eyes:before,.wl-eyes:after{content:"";height:22px;aspect-ratio:1;border-radius:50%;background:radial-gradient(farthest-side,#000 95%,#0000) 35% 35%/6px 6px no-repeat #fff;box-shadow:0 0 0 2px #bf2aa6,0 4px 10px rgba(191,42,166,.25);transform:scaleX(var(--s,1)) rotate(0deg);animation:wl-eyes-roll 1s infinite linear}
+.wl-eyes:after{--s:-1;animation-delay:-.1s}
+@keyframes wl-eyes-roll{100%{transform:scaleX(var(--s,1)) rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.wl-eyes:before,.wl-eyes:after{animation-duration:2.4s}}
+
+/* Animated "oo" mini eyes in WorkLoop wordmark (login, loading, sidebar & header) */
+.wl-mini-eye{box-sizing:border-box;display:inline-block;position:relative;width:.62em;height:.62em;margin:0 .04em;border-radius:50%;background:currentColor;vertical-align:-.02em;animation:wl-blink 5s infinite;flex-shrink:0}
+.wl-mini-eye::before{content:'';position:absolute;inset:.08em;border-radius:50%;background:rgba(255,255,255,.96)}
+.wl-mini-eye::after{content:'';position:absolute;top:50%;left:50%;width:26%;height:26%;margin:-13% 0 0 -13%;border-radius:50%;background:currentColor;animation:wl-look 3.2s ease-in-out infinite}
+.dark .wl-mini-eye{background:#e9d5ff}
+.dark .wl-mini-eye::before{background:#ffffff}
+.dark .wl-mini-eye::after{background:#1e1038}
+@keyframes wl-look{0%,100%{transform:translate(0,0)}20%{transform:translate(45%,0)}45%{transform:translate(-45%,0)}70%{transform:translate(0,38%)}}
+@keyframes wl-blink{0%,92%,100%{transform:scaleY(1)}96%{transform:scaleY(.12)}}
+
+/* Gentle soft-blinking live/sync status indicator on mobile & iPad logo */
+@keyframes wl-status-soft{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.92)}}
+@keyframes wl-status-halo{0%,100%{opacity:.42;transform:scale(1)}50%{opacity:.08;transform:scale(1.65)}}
+.wl-status-dot{animation:wl-status-soft 2.6s ease-in-out infinite}
+.wl-status-halo{animation:wl-status-halo 2.6s ease-in-out infinite}
+.wl-status-dot-sync{animation:wl-status-soft 1.5s ease-in-out infinite}
+.wl-status-halo-sync{animation:wl-status-halo 1.5s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.wl-status-dot,.wl-status-halo,.wl-status-dot-sync,.wl-status-halo-sync{animation:none}}
+
+
+/* Logo effect: soft floating (slow up/down with a breathing shadow); hover lifts it a little more */
+.wl-logo{display:block;overflow:visible;transition:transform .5s;animation:none}
+.wl-logo:hover{transform:none}
+.wl-logo.w-8{animation:none}
+@keyframes wl-float{0%,100%{translate:0 0;filter:drop-shadow(0 8px 10px rgba(167,139,250,.32))}50%{translate:0 -6px;filter:drop-shadow(0 14px 14px rgba(167,139,250,.18))}}
+@media (prefers-reduced-motion:reduce){.wl-logo{animation:none;transition:none}}
+
+/* sidebar: hide the little vertical bar indicators (pill shape shows the active item). Delete to revert. */
+nav button > div[class*="lg:h-4"]{display:none}
+
+/* icon-style: soft, thin, rounded icons everywhere (colors unchanged). Delete this block to revert. */
+svg.lucide{stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+button svg.lucide,a svg.lucide{transition:scale .2s ease}
+button:hover>svg.lucide,a:hover>svg.lucide{scale:1.12}
+button:active>svg.lucide{scale:.94}
+@media (prefers-reduced-motion:reduce){button svg.lucide,a svg.lucide{transition:none}button:hover>svg.lucide,a:hover>svg.lucide{scale:1}}

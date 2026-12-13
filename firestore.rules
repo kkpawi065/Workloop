@@ -1,81 +1,146 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default deny
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    match /{document=**} { allow read, write: if false; }
 
-    // Helper functions
-    function isSignedIn() {
-      return request.auth != null;
+    function isSchoolUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && (request.auth.token.email.lower().matches('.*@cp[.]ac[.]th') || request.auth.token.email.lower() == 'kkpawi065@gmail.com');
     }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function isAdmin() {
+      return isSchoolUser() && request.auth.token.email.lower() == 'kkpawi065@gmail.com';
     }
-
-    // Guest sessions are anonymous Firebase users: anyone with the link can create one.
-    // Real Google sign-in is required for anything that changes shared data.
-    function isGoogleUser() {
-      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
-    }
+    function isOwner(userId) { return isSchoolUser() && request.auth.uid == userId; }
 
     function isValidNews(data) {
-      return data.keys().hasAll(['title', 'content', 'authorId', 'createdAt']) &&
-             data.keys().size() <= 8 &&
-             data.title is string && data.title.size() <= 200 &&
-             data.content is string && data.content.size() <= 5000 &&
-             data.authorId == request.auth.uid &&
-             data.createdAt == request.time;
+      return data.keys().hasAll(['title','content','authorId','createdAt'])
+        && data.keys().hasOnly(['title','content','authorId','createdAt','important','authorName'])
+        && data.title is string && data.title.size() <= 200
+        && data.content is string && data.content.size() <= 5000
+        && data.authorId == request.auth.uid
+        && data.createdAt == request.time
+        && (!('important' in data) || data.important is bool)
+        && (!('authorName' in data) || (data.authorName is string && data.authorName.size() <= 200));
     }
-
-    function isValidCommentLike(data) {
-      return data.keys().hasAll(['rowNum', 'userId', 'createdAt']) &&
-             data.keys().size() <= 6 &&
-             data.rowNum is int &&
-             data.userId == request.auth.uid &&
-             data.createdAt == request.time;
+    function isValidCommentLike(likeId, data) {
+      return data.keys().hasAll(['rowNum','userId','createdAt'])
+        && data.keys().hasOnly(['rowNum','userId','userEmail','userName','createdAt','semesterId'])
+        && data.rowNum is int
+        && data.userId == request.auth.uid
+        && (
+          (!('semesterId' in data) && likeId == 'comment_' + string(data.rowNum) + '_user_' + request.auth.uid)
+          || (('semesterId' in data) && data.semesterId is string && data.semesterId.matches('[0-9]{4}-[1-9]') && likeId == 'comment_' + data.semesterId + '_' + string(data.rowNum) + '_user_' + request.auth.uid)
+        )
+        && data.createdAt == request.time
+        && (!('userEmail' in data) || data.userEmail == request.auth.token.email)
+        && (!('userName' in data) || (data.userName is string && data.userName.size() <= 200));
     }
-
-    function isValidReaction(data) {
-      return data.keys().hasAll(['targetId', 'targetType', 'emoji', 'userId', 'createdAt']) &&
-             data.keys().size() <= 8 &&
-             data.targetId is string &&
-             (data.targetType == 'news' || data.targetType == 'comment') &&
-             data.emoji is string &&
-             data.userId == request.auth.uid &&
-             data.createdAt == request.time;
+    function isValidReaction(reactionId, data) {
+      return data.keys().hasAll(['targetId','targetType','emoji','userId','createdAt'])
+        && data.keys().hasOnly(['targetId','targetType','emoji','userId','userEmail','userName','createdAt'])
+        && data.targetId is string && data.targetId.size() <= 200
+        && (data.targetType == 'news' || data.targetType == 'comment')
+        && data.emoji is string && data.emoji.size() <= 16
+        && data.userId == request.auth.uid
+        && reactionId.matches('.*_' + request.auth.uid)
+        && data.createdAt == request.time
+        && (!('userEmail' in data) || data.userEmail == request.auth.token.email)
+        && (!('userName' in data) || (data.userName is string && data.userName.size() <= 200));
+    }
+    function isValidSwap(data) {
+      return data.keys().hasAll(['swapType', 'day1', 'period1', 'day2', 'period2', 'tA', 'tB', 'createdAt'])
+        && data.keys().hasOnly(['swapType', 'day1', 'period1', 'item1', 'day2', 'period2', 'item2', 'tA', 'tB', 'createdAt', 'semesterId'])
+        && (data.swapType == 'teacher' || data.swapType == 'time')
+        && data.day1 is string && data.day1.size() <= 200
+        && data.period1 is string && data.period1.size() <= 200
+        && data.day2 is string && data.day2.size() <= 200
+        && data.period2 is string && data.period2.size() <= 200
+        && data.tA is string && data.tA.size() <= 200
+        && data.tB is string && data.tB.size() <= 200
+        && data.createdAt == request.time
+        && (!('item1' in data) || data.item1 == null || data.item1 is map)
+        && (!('item2' in data) || data.item2 == null || data.item2 is map)
+        && (!('semesterId' in data) || (data.semesterId is string && data.semesterId.matches('[0-9]{4}-[1-9]')));
+    }
+    function isValidSemester(semesterId, data) {
+      return semesterId.matches('[0-9]{4}-[1-9]')
+        && data.keys().hasAll(['year','term','teacherSheetId','studentSheetId','scheduleSheetId','updatedAt','updatedBy'])
+        && data.keys().hasOnly(['year','term','teacherSheetId','studentSheetId','scheduleSheetId','updatedAt','updatedBy','studentGid','scheduleGid','studentImagesFolderId','teacherImagesFolderId','evaluationFormUrl','studentFormUrl','attendanceUrl','extraLinks'])
+        && data.year is int && data.year >= 2500 && data.year <= 2700
+        && data.term is int && data.term >= 1 && data.term <= 2
+        && semesterId == string(data.year) + '-' + string(data.term)
+        && data.teacherSheetId is string && data.teacherSheetId.matches('[A-Za-z0-9_-]{20,100}')
+        && data.studentSheetId is string && data.studentSheetId.matches('[A-Za-z0-9_-]{20,100}')
+        && data.scheduleSheetId is string && data.scheduleSheetId.matches('[A-Za-z0-9_-]{20,100}')
+        && (!('studentGid' in data) || (data.studentGid is string && data.studentGid.matches('[0-9]{1,15}')))
+        && (!('scheduleGid' in data) || (data.scheduleGid is string && data.scheduleGid.matches('[0-9]{1,15}')))
+        && (!('studentImagesFolderId' in data) || (data.studentImagesFolderId is string && data.studentImagesFolderId.matches('[A-Za-z0-9_-]{20,100}')))
+        && (!('teacherImagesFolderId' in data) || (data.teacherImagesFolderId is string && data.teacherImagesFolderId.matches('[A-Za-z0-9_-]{20,100}')))
+        && (!('evaluationFormUrl' in data) || (data.evaluationFormUrl is string && data.evaluationFormUrl.size() <= 500 && data.evaluationFormUrl.matches('https://(docs[.]google[.]com/forms/.*|forms[.]gle/.*|forms[.]google[.]com/.*)')))
+        && (!('studentFormUrl' in data) || (data.studentFormUrl is string && data.studentFormUrl.size() <= 500 && data.studentFormUrl.matches('https://(docs[.]google[.]com/forms/.*|forms[.]gle/.*|forms[.]google[.]com/.*)')))
+        && (!('attendanceUrl' in data) || (data.attendanceUrl is string && data.attendanceUrl.size() <= 500 && data.attendanceUrl.matches('https://[^ ]+')))
+        && (!('extraLinks' in data) || (data.extraLinks is list && data.extraLinks.size() <= 20))
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
     }
 
     match /news/{newsId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidNews(request.resource.data);
-      allow update, delete: if isSignedIn() && isOwner(resource.data.authorId);
+      allow read: if isSchoolUser();
+      allow create: if isSchoolUser() && isValidNews(request.resource.data);
+      allow update: if (isOwner(resource.data.authorId) || isAdmin())
+        && request.resource.data.authorId == resource.data.authorId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.keys().hasOnly(['title','content','authorId','createdAt','important','authorName'])
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.content is string && request.resource.data.content.size() <= 5000;
+      allow delete: if isOwner(resource.data.authorId) || isAdmin();
     }
-
     match /comment_likes/{likeId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidCommentLike(request.resource.data);
-      allow delete: if isSignedIn() && isOwner(resource.data.userId);
+      allow read: if isSchoolUser();
+      allow create: if isSchoolUser() && isValidCommentLike(likeId, request.resource.data);
+      allow delete: if isOwner(resource.data.userId);
     }
-
     match /reactions/{reactionId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidReaction(request.resource.data);
-      allow delete: if isSignedIn() && isOwner(resource.data.userId);
+      allow read: if isSchoolUser();
+      allow create: if isSchoolUser() && isValidReaction(reactionId, request.resource.data);
+      allow delete: if isOwner(resource.data.userId);
     }
-
     match /schedule_swaps/{swapId} {
-      allow read: if isSignedIn();
-      allow create, update, delete: if isSignedIn();
+      allow read: if isSchoolUser();
+      allow create: if isSchoolUser() && isValidSwap(request.resource.data);
+      allow delete: if isSchoolUser();   // the swap basket is intentionally shared by all teachers (Clear Basket deletes every doc)
+      allow update: if false;
     }
-
-    // Holds copies of the teacher-observation and student-evaluation sheets.
-    // Guests may read it (read-only mode); only Google-signed-in users may write it.
-    match /sheets_cache/{cacheId} {
-      allow read: if isSignedIn();
-      allow write: if isGoogleUser();
+    match /semesters/{semesterId} {
+      allow read: if isSchoolUser();
+      allow create, update: if isAdmin() && isValidSemester(semesterId, request.resource.data);
+      allow delete: if false;
     }
+    // Calendar: same model as news. Everyone can view and add; only the creator or the admin can edit/delete
+    match /school_events/{eventId} {
+      allow read: if isSchoolUser();
+      allow create: if isSchoolUser() && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin()
+        || (isSchoolUser() && resource.data.get('createdBy', '') == request.auth.uid
+            && request.resource.data.createdBy == resource.data.createdBy);
+      allow delete: if isAdmin()
+        || (isSchoolUser() && resource.data.get('createdBy', '') == request.auth.uid);
+    }
+    // Admin-only toolbox data: document library, substitution log, rooms/equipment, bookings
+    match /doc_library/{docId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+    match /sub_log/{subId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+    match /resources/{resId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+    match /bookings/{bookingId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+    // sheets_cache: no client access at all (covered by the default deny above)
   }
 }

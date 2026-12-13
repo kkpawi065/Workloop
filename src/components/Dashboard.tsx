@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
+import Markdown from 'react-markdown';
+import { MiniDatePicker } from './FloatingBubbles';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   fetchSpreadsheetData, 
@@ -31,7 +33,7 @@ import {
   BarChart3,
   TrendingDown,
   Award,
-  Zap,
+  Inbox,
   PieChart as PieChartIcon,
   Table as TableIcon,
   RefreshCw, 
@@ -56,6 +58,7 @@ import {
   Megaphone,
   PlusCircle,
   Bell,
+  Layers,
   Send,
   X,
   Sun,
@@ -76,10 +79,19 @@ import {
   ChevronLeft,
   MoreHorizontal,
   Maximize,
-  Bot
+  Bot,
+  MessageCircle,
+  Gamepad2,
+  UserPen,
+  Crown,
+  Star,
+  Gem,
+  Trophy,
+  Shield
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
-import { logout, db, googleSignIn } from '../lib/firebase';
+import { logout, db, googleSignIn, getAuthHeaders, getLastAuthHeaderIssue } from '../lib/firebase';
+import { requestExport, rowsToPdfBlob, reportExportError, rowsToCsvBlob, rowsToXlsxBlob, jsonToBlob, captureElementToCanvas, canvasToPngBlob } from '../lib/exporter';
 import { 
   collection, 
   query, 
@@ -92,13 +104,39 @@ import {
   setDoc,
   deleteDoc
 } from 'firebase/firestore';
-import { cn } from '../lib/utils';
+import { cn, cleanSemesterText } from '../lib/utils';
 
 import { translations, Language } from '../constants/translations';
+import WorkLoopLoader from './WorkLoopLoader';
 import ScheduleViewer from './ScheduleViewer';
 import CandyScrollbarPlayground from './CandyScrollbarPlayground';
-import LiveNotificationCenter from './LiveNotificationCenter';
 import AIChatbot from './AIChatbot';
+import ManageSemestersModal from './ManageSemestersModal';
+import { useSemesters } from '../lib/semesters';
+import { semesterLabel, getEvaluationFormUrl } from '../constants/semesters';
+import ReportPanel from './ReportPanel';
+import { isAdminEmail } from '../constants/access';
+
+/** WorkLoop logo: a loop arrow (recurring monitoring) around a check mark (work done). */
+function WorkLoopLogo({ className }: { className?: string }) {
+  const gid = 'wl-logo-' + useId().replace(/[^a-zA-Z0-9]/g, '');
+  const cid = gid + '-clip';
+  return (
+    <svg viewBox="0 0 120 120" className={'wl-logo ' + (className || '')} role="img" aria-label="WorkLoop">
+      <defs>
+        <linearGradient id={gid} x1="14" y1="8" x2="106" y2="112" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#c084fc" />
+          <stop offset="1" stopColor="#f472b6" />
+        </linearGradient>
+        <clipPath id={cid}><rect width="120" height="120" rx="30" /></clipPath>
+      </defs>
+      <rect width="120" height="120" rx="30" fill={`url(#${gid})`} />
+      <path d="M87.2 47.3A30 30 0 1 1 62.6 30.1" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" />
+      <path d="M61.5 21.5L75 31.2L61.5 40.5Z" fill="#fff" stroke="#fff" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M47.5 61.5L56 70L73 51.5" fill="none" stroke="#fff" strokeWidth="8.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 interface DashboardProps {
   accessToken: string;
@@ -121,14 +159,24 @@ const COLORS = [
   '#8b5cf6', '#0ea5e9', '#22c55e', '#eab308', '#d946ef'
 ];
 
-const DIMENSION_COLORS = [
-  '#10b981', // Emerald
-  '#3b82f6', // Blue
-  '#f59e0b', // Amber
-  '#f43f5e', // Rose
-  '#8b5cf6', // Violet
-  '#06b6d4', // Cyan
-  '#ec4899', // Pink
+const DIMENSION_SOFT_COLORS = [
+  '#34c49a', // Clear Soft Mint
+  '#5b94f6', // Clear Soft Periwinkle
+  '#efa046', // Clear Warm Apricot
+  '#ec6c96', // Clear Soft Berry Rose
+  '#9474f4', // Clear Soft Lavender
+  '#3db7cf', // Clear Soft Aqua
+  '#d474db', // Clear Soft Orchid
+];
+
+const DIMENSION_ACTIVE_COLORS = [
+  '#059669', // Deep Emerald
+  '#2563eb', // Deep Royal Blue
+  '#c96f12', // Deep Caramel Amber
+  '#be185d', // Deep Berry Rose
+  '#6d28d9', // Deep Violet
+  '#0284c7', // Deep Ocean Teal
+  '#a21caf', // Deep Orchid
 ];
 
 const mapRatingToScore = (rating: any): number => {
@@ -247,6 +295,9 @@ interface CommentLike {
   rowNum: number;
   userId: string;
   createdAt: any;
+  semesterId?: string;
+  userEmail?: string;
+  userName?: string;
 }
 
 interface Reaction {
@@ -286,14 +337,89 @@ const normalizeTeacherName = (val: string): string => {
   return str;
 };
 
+// 2/2569+ student form layout (A timestamp, B level, C room, D date, E foreign teacher, F-G co-teacher, H-T 13 ratings, U comment, V files)
+// is converted to the layout the dashboard reads (C room, D evaluator, E foreign teacher, F-R ratings, S comment). Header-based and idempotent.
+const STUDENT_RATING_SCORES: Record<string, number> = { 'ดีมาก': 10, 'ดี': 8, 'พอใช้': 6, 'ควรปรับปรุง': 4, 'ควรปรับปรุงอย่างเร่งด่วน': 2 };
+const averageRatingCell = (cell: any): string => {
+  const raw = String(cell ?? '').trim();
+  if (!raw) return '';
+  const parts = raw.split(/[,;\n]+/).map(p => p.trim()).filter(Boolean);
+  if (parts.length <= 1) return raw;
+  const scores = parts.map(p => STUDENT_RATING_SCORES[p]).filter(s => typeof s === 'number');
+  if (scores.length === 0) return raw;
+  const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+  if (avg >= 9) return 'ดีมาก';
+  if (avg >= 7) return 'ดี';
+  if (avg >= 5) return 'พอใช้';
+  if (avg >= 3) return 'ควรปรับปรุง';
+  return 'ควรปรับปรุงอย่างเร่งด่วน';
+};
+const adaptNewStudentLayout = (values: any[][]): any[][] => {
+  const h = values[0] || [];
+  const isNew = h.length >= 21 && /ครูต่างชาติ/.test(String(h[4] || '')) && /ครูประจำวิชา/.test(String(h[5] || '')) && /ความเห็น/.test(String(h[20] || ''));
+  if (!isNew) return values;
+  const header = ['Timestamp (วันที่ประเมิน)', 'ระดับชั้น', 'ห้อง', 'ผู้ประเมิน', 'ครูต่างชาติที่สอน', ...h.slice(7, 20), 'ความเห็นของผู้ประเมิน', 'แนบภาพ/เอกสาร/หลักฐานประกอบ'];
+  const rows = values.slice(1).filter(r => r && r.some((c: any) => String(c ?? '').trim() !== '')).map(r => {
+    const get = (i: number) => String(r[i] ?? '').trim();
+    const level = get(1).replace(/^ม\.?\s*/, '');
+    const roomRaw = get(2);
+    const room = roomRaw.includes('/') ? (roomRaw.startsWith('ม') ? roomRaw : 'ม.' + roomRaw) : (level && roomRaw ? 'ม.' + level + '/' + roomRaw : (roomRaw || level));
+    const foreign = get(4).replace(/\s*[(（][^)）]*[)）]\s*$/, '').trim();
+    const ratings = Array.from({ length: 13 }, (_, k) => averageRatingCell(r[7 + k]));
+    let comment = get(20);
+    if (/^[\s.\-–—_/]*$/.test(comment) || /^(ไม่มี|ไม่มีความเห็น|none|n\/a|no|nil)$/i.test(comment)) comment = '';
+    return [get(0), level, room, 'นักเรียน (ไม่ระบุชื่อ)', foreign, ...ratings, comment, get(21)];
+  });
+  return [header, ...rows];
+};
+
+// Display tidy-up for every semester: classrooms are shown as plain numbers (e.g. 2/5, never "ม.2/5" or "M.2/5")
+// and foreign teachers are shown by their English name only (a Thai nickname in brackets is dropped).
+const tidyDisplayColumns = (values: any[][]): any[][] => {
+  const h = values[0];
+  if (!Array.isArray(h) || values.length < 2) return values;
+  const roomCols: number[] = [];
+  const foreignCols: number[] = [];
+  h.forEach((c: any, i: number) => {
+    const s = String(c ?? '');
+    if (/ต่างชาติ|foreign/i.test(s)) foreignCols.push(i);
+    else if (/^\s*(ห้อง|ระดับชั้น|ชั้นเรียน|classroom)/i.test(s) && !/ผู้ประเมิน/.test(s)) roomCols.push(i);
+  });
+  if (roomCols.length === 0 && foreignCols.length === 0) return values;
+  return values.map((row, rIdx) => {
+    if (rIdx === 0 || !Array.isArray(row)) return row;
+    const next = row.slice();
+    roomCols.forEach(i => {
+      if (typeof next[i] === 'string') next[i] = next[i].trim().replace(/^(?:ม|M|m)\s*\.?\s*(?=\d)/, '');
+    });
+    foreignCols.forEach(i => {
+      if (typeof next[i] === 'string') {
+        let v = next[i].replace(/\s*[(（][^)）]*[)）]\s*$/, '').trim();
+        if (/[A-Za-z]{3,}/.test(v) && /[\u0E00-\u0E7F]/.test(v)) v = v.replace(/[\u0E00-\u0E7F]+/g, '').replace(/\s{2,}/g, ' ').trim();
+        next[i] = v;
+      }
+    });
+    return next;
+  });
+};
+
 const normalizeSpreadsheetRecord = (data: any): any => {
-  if (!data || !data.values || data.values.length === 0) return data;
+  if (!data) return data;
+  
+  const cleanTitle = cleanSemesterText(data.title);
+  
+  if (!data.values || data.values.length === 0) {
+    return {
+      ...data,
+      title: cleanTitle
+    };
+  }
   
   const newValues = data.values.map((row: string[], rIdx: number) => {
-    if (rIdx === 0) return row;
     return row.map((cell: any) => {
       if (typeof cell === 'string') {
-        return normalizeTeacherName(cell);
+        const cleaned = cleanSemesterText(cell);
+        return rIdx === 0 ? cleaned : normalizeTeacherName(cleaned);
       }
       return cell;
     });
@@ -301,7 +427,8 @@ const normalizeSpreadsheetRecord = (data: any): any => {
 
   return {
     ...data,
-    values: newValues
+    title: cleanTitle,
+    values: tidyDisplayColumns(adaptNewStudentLayout(newValues))
   };
 };
 
@@ -516,12 +643,7 @@ const SpreadsheetTable = ({
 }) => {
   const [activeImagePreviewUrl, setActiveImagePreviewUrl] = useState<string | null>(null);
 
-  if (!data) return (
-    <div className="py-20 text-center flex flex-col items-center">
-      <RefreshCw className="w-10 h-10 mb-4 animate-spin text-slate-300" />
-      <p className="text-xs font-bold text-slate-400">Loading data...</p>
-    </div>
-  );
+  if (!data) return <WorkLoopLoader lang={lang} theme={theme} fullScreen={false} />;
 
   const headers = data.values[0] || [];
   const rows = data.values.slice(1) || [];
@@ -852,9 +974,2553 @@ const SpreadsheetTable = ({
   );
 };
 
+const PUDDING_SPRITES = {
+  default: '/assets/pudding/default.png',
+  smile: '/assets/pudding/smile.png',
+  pop: '/assets/pudding/pop.png',
+  happy: '/assets/pudding/happy.png',
+  love: '/assets/pudding/love.png',
+  star: '/assets/pudding/star.png',
+  sleepy: '/assets/pudding/sleepy.png',
+  glow: '/assets/pudding/glow.png',
+  royal: '/assets/pudding/royal.png',
+} as const;
+type PuddingSpriteKey = keyof typeof PUDDING_SPRITES;
+const PUDDING_SPRITE_ENTRIES = Object.entries(PUDDING_SPRITES) as [PuddingSpriteKey, string][];
+
+// Cheerful Japanese major pentatonic scale (C5 -> C7) so rapid taps climb musically like Kirby / Slime games
+const KIRBY_SCALE = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0];
+
+/** Soft squishy jelly "boing + pop" ("ปุ๊ย~ / ดึ๋ง!") inspired by Kirby & anime slimes */
+function playJellyBoingPop(ctx: AudioContext, start: number, baseFreq: number, vol: number = 0.14, snappy: boolean = false) {
+  const dur = snappy ? 0.115 : 0.155;
+  const peakT = start + (snappy ? 0.044 : 0.062);
+
+  // 1) Elastic jelly body boing (quick squish dip -> bouncy upward spring)
+  const body = ctx.createOscillator();
+  const bodyGain = ctx.createGain();
+  body.type = 'sine';
+  body.frequency.setValueAtTime(baseFreq * 0.44, start);
+  body.frequency.exponentialRampToValueAtTime(baseFreq * 0.37, start + 0.014);
+  body.frequency.exponentialRampToValueAtTime(baseFreq * 1.05, peakT);
+  body.frequency.exponentialRampToValueAtTime(baseFreq * 0.96, start + dur);
+  bodyGain.gain.setValueAtTime(0.0001, start);
+  bodyGain.gain.exponentialRampToValueAtTime(vol, start + 0.008);
+  bodyGain.gain.exponentialRampToValueAtTime(vol * 0.6, peakT);
+  bodyGain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  body.connect(bodyGain);
+  bodyGain.connect(ctx.destination);
+  body.start(start);
+  body.stop(start + dur + 0.02);
+
+  // 2) Bright translucent "poyo / ปุ๊ย!" bubble pop harmonic (softly lowpass-rounded)
+  const popOsc = ctx.createOscillator();
+  const popFilt = ctx.createBiquadFilter();
+  const popGain = ctx.createGain();
+  popOsc.type = 'sine';
+  popOsc.frequency.setValueAtTime(baseFreq * 0.92, start);
+  popOsc.frequency.exponentialRampToValueAtTime(baseFreq * 1.5, start + 0.036);
+  popOsc.frequency.exponentialRampToValueAtTime(baseFreq * 1.36, start + (snappy ? 0.085 : 0.105));
+  popFilt.type = 'lowpass';
+  popFilt.frequency.setValueAtTime(4200, start);
+  popGain.gain.setValueAtTime(0.0001, start);
+  popGain.gain.exponentialRampToValueAtTime(vol * 0.48, start + 0.008);
+  popGain.gain.exponentialRampToValueAtTime(0.0001, start + (snappy ? 0.09 : 0.11));
+  popOsc.connect(popFilt);
+  popFilt.connect(popGain);
+  popGain.connect(ctx.destination);
+  popOsc.start(start);
+  popOsc.stop(start + 0.13);
+
+  // 3) Tiny crisp water-drop tactile plop transient
+  const plop = ctx.createOscillator();
+  const plopGain = ctx.createGain();
+  plop.type = 'sine';
+  plop.frequency.setValueAtTime(baseFreq * 0.68, start);
+  plop.frequency.exponentialRampToValueAtTime(Math.min(4800, baseFreq * 2.0), start + 0.024);
+  plopGain.gain.setValueAtTime(0.0001, start);
+  plopGain.gain.exponentialRampToValueAtTime(vol * 0.28, start + 0.004);
+  plopGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.028);
+  plop.connect(plopGain);
+  plopGain.connect(ctx.destination);
+  plop.start(start);
+  plop.stop(start + 0.035);
+}
+
+/** Crystalline anime sparkle ding for combo peaks & evolutions */
+function playSparklePing(ctx: AudioContext, start: number, freq: number, vol: number = 0.075, dur: number = 0.22) {
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(freq, start);
+  g.gain.setValueAtTime(0.0001, start);
+  g.gain.exponentialRampToValueAtTime(vol, start + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  o.connect(g);
+  g.connect(ctx.destination);
+  o.start(start);
+  o.stop(start + dur + 0.02);
+}
+
+/** Wobbly gelatin "pururu~!" sound when dragging/shaking the pudding */
+function playJellyWobble(ctx: AudioContext, start: number, vol: number = 0.115) {
+  const dur = 0.21;
+  const o = ctx.createOscillator();
+  const lfo = ctx.createOscillator();
+  const lfoGain = ctx.createGain();
+  const g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(360, start);
+  o.frequency.exponentialRampToValueAtTime(590, start + 0.09);
+  o.frequency.exponentialRampToValueAtTime(440, start + dur);
+  lfo.type = 'sine';
+  lfo.frequency.setValueAtTime(22, start);
+  lfoGain.gain.setValueAtTime(44, start);
+  lfo.connect(lfoGain);
+  lfoGain.connect(o.frequency);
+  g.gain.setValueAtTime(0.0001, start);
+  g.gain.exponentialRampToValueAtTime(vol, start + 0.018);
+  g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  o.connect(g);
+  g.connect(ctx.destination);
+  o.start(start);
+  lfo.start(start);
+  o.stop(start + dur + 0.02);
+  lfo.stop(start + dur + 0.02);
+}
+
+function BubbleGame({ theme, lang }: { theme: string; lang: string }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const [count, setCount] = useState(0);
+  const [best, setBest] = useState<number>(0);
+  const [cpm, setCpm] = useState<number>(0);
+  const tapsRef = useRef<number[]>([]);
+  const [pops, setPops] = useState<{ id: number; x: number; text: string }[]>([]);
+  const [pressed, setPressed] = useState(false);
+  const [sound, setSound] = useState(true);
+  const [face, setFace] = useState(0);
+  const [activeSprite, setActiveSprite] = useState<PuddingSpriteKey>('default');
+  const comboRef = useRef<{ n: number; t: number }>({ n: 0, t: 0 });
+  const idRef = useRef(0);
+  const holdRef = useRef<any>(null);
+  const audioRef = useRef<any>(null);
+  const soundRef = useRef(true);
+  soundRef.current = sound;
+  const lastVoiceRef = useRef(0);
+  const lastDragVoiceRef = useRef(0);
+  const spriteWrapRef = useRef<HTMLDivElement>(null);
+  const shadowRef = useRef<HTMLDivElement>(null);
+  const pressedRef = useRef(false);
+  pressedRef.current = pressed;
+  const faceRef = useRef(0);
+  faceRef.current = face;
+  // Realistic 2-axis underdamped gelatin spring physics (vertical squash-stretch + horizontal top-shear wobble)
+  const squashRef = useRef(0);
+  const squashVelRef = useRef(0);
+  const shearRef = useRef(0);
+  const shearVelRef = useRef(0);
+  const hopRef = useRef(0);
+  const lastPopRef = useRef(typeof performance !== 'undefined' ? performance.now() : 0);
+  const popFlashUntilRef = useRef(0);
+  const timesRef = useRef<number[]>([]);
+  const countRef = useRef(0);
+  const milestoneRef = useRef(0);
+  const activeSpriteRef = useRef<PuddingSpriteKey>('default');
+  const dragRef = useRef<{ down: boolean; sx: number; lx: number; moved: boolean; held: boolean; timer: any; pokeDir: number }>({ down: false, sx: 0, lx: 0, moved: false, held: false, timer: null, pokeDir: 0 });
+
+  const resolveSprite = (nowT: number): PuddingSpriteKey => {
+    const cnt = countRef.current;
+    if (cnt >= 200) return 'royal';
+    if (pressedRef.current || popFlashUntilRef.current > nowT) return 'pop';
+    const fc = faceRef.current;
+    if (fc === 1) return 'smile';
+    if (fc === 2) return 'happy';
+    if (fc === 3) return 'love';
+    if (fc === 4) return 'star';
+    if (fc === 5) return 'sleepy';
+    // Auto mode (face === 0): reacts naturally to play & charging progress
+    if (milestoneRef.current > nowT) return 'love';
+    if (timesRef.current.filter(x => nowT - x < 700).length >= 4) return 'happy';
+    if (nowT - lastPopRef.current > 12000) return 'sleepy';
+    if (cnt >= 100) return 'glow';
+    if (cnt >= 50) return 'smile';
+    return 'default';
+  };
+
+  const syncSprite = () => {
+    const next = resolveSprite(typeof performance !== 'undefined' ? performance.now() : 0);
+    if (next !== activeSpriteRef.current) {
+      activeSpriteRef.current = next;
+      setActiveSprite(next);
+    }
+  };
+
+  const spawnFloat = (text: string) => {
+    const id = ++idRef.current;
+    const x = (Math.random() - 0.5) * 90;
+    setPops(p => [...p.slice(-12), { id, x, text }]);
+    setTimeout(() => setPops(p => p.filter(i => i.id !== id)), 700);
+  };
+
+  const getAudioCtx = (): AudioContext | null => {
+    try {
+      const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!AC) return null;
+      const ctx: AudioContext = audioRef.current || (audioRef.current = new AC());
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      return ctx;
+    } catch {
+      return null;
+    }
+  };
+
+  type PuddingSfxMood = 'poke' | 'fast' | 'jiggle' | 'love' | 'royal' | 'sleepy' | 'wake' | 'star' | 'smile';
+  const playPuddingSfx = (mood: PuddingSfxMood) => {
+    const nowMs = performance.now();
+    // Smooth rate-limit so rapid holds climb musically without audio clutter
+    if (mood === 'fast' && nowMs - lastVoiceRef.current < 95) return;
+    if (mood === 'jiggle' && nowMs - lastDragVoiceRef.current < 320) return;
+    if (mood === 'jiggle') lastDragVoiceRef.current = nowMs;
+    lastVoiceRef.current = nowMs;
+
+    if (!soundRef.current) return;
+    try {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const t0 = ctx.currentTime + 0.005;
+      // Climb the cheerful Japanese pentatonic scale as consecutive taps build combo
+      const step = Math.max(0, Math.min(KIRBY_SCALE.length - 1, comboRef.current.n - 1));
+      const baseFreq = KIRBY_SCALE[step];
+      const jitter = 0.992 + Math.random() * 0.016;
+
+      if (mood === 'poke') {
+        playJellyBoingPop(ctx, t0, baseFreq * jitter, 0.145, false);
+        // Cute anime sparkle accent every 5-hit combo step
+        if (comboRef.current.n > 0 && comboRef.current.n % 5 === 0) {
+          playSparklePing(ctx, t0 + 0.055, Math.min(2637, baseFreq * 1.5), 0.075, 0.24);
+        }
+      } else if (mood === 'fast') {
+        const fastStep = Math.min(KIRBY_SCALE.length - 1, step + 1);
+        playJellyBoingPop(ctx, t0, KIRBY_SCALE[fastStep] * jitter, 0.12, true);
+        if (comboRef.current.n % 4 === 0) {
+          playSparklePing(ctx, t0 + 0.04, Math.min(3136, KIRBY_SCALE[fastStep] * 2), 0.055, 0.16);
+        }
+      } else if (mood === 'jiggle') {
+        playJellyWobble(ctx, t0, 0.125);
+        playSparklePing(ctx, t0 + 0.07, 1046.5 * jitter, 0.045, 0.14);
+      } else if (mood === 'love') {
+        // Bubbly Kirby "poyo-poyo-pi~♪" ascending arpeggio
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          playJellyBoingPop(ctx, t0 + i * 0.085, f, 0.115, true);
+        });
+        playSparklePing(ctx, t0 + 0.3, 1567.98, 0.09, 0.34);
+      } else if (mood === 'royal') {
+        // Joyful Kirby-style victory bounce fanfare!
+        [
+          { f: 523.25, dt: 0 },
+          { f: 659.25, dt: 0.09 },
+          { f: 783.99, dt: 0.18 },
+          { f: 1046.5, dt: 0.28 },
+          { f: 987.77, dt: 0.42 },
+          { f: 1046.5, dt: 0.52 },
+          { f: 1318.51, dt: 0.64 },
+        ].forEach(({ f, dt }, idx) => {
+          playJellyBoingPop(ctx, t0 + dt, f, idx >= 5 ? 0.14 : 0.115, idx < 5);
+          if (idx >= 3) playSparklePing(ctx, t0 + dt + 0.02, f * 2, 0.065, 0.28);
+        });
+      } else if (mood === 'sleepy') {
+        // Soft gummy downward "puyuu~..." sigh
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(490, t0);
+        o.frequency.exponentialRampToValueAtTime(255, t0 + 0.28);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+        o.connect(g);
+        g.connect(ctx.destination);
+        o.start(t0);
+        o.stop(t0 + 0.32);
+      } else if (mood === 'wake') {
+        // Surprised bouncy double-boing "boing-ping!?"
+        playJellyBoingPop(ctx, t0, 587.33, 0.13, true);
+        playJellyBoingPop(ctx, t0 + 0.095, 1046.5, 0.14, false);
+      } else if (mood === 'star') {
+        // Starry jelly bounce + twin crystal chimes
+        playJellyBoingPop(ctx, t0, 783.99, 0.13, false);
+        playSparklePing(ctx, t0 + 0.07, 1567.98, 0.085, 0.22);
+        playSparklePing(ctx, t0 + 0.14, 2093.0, 0.085, 0.28);
+      } else if (mood === 'smile') {
+        // Cheerful warm 2-note "poyo-pi♪" greeting
+        playJellyBoingPop(ctx, t0, 523.25, 0.12, true);
+        playJellyBoingPop(ctx, t0 + 0.09, 783.99, 0.13, false);
+      }
+    } catch { /* sound is optional */ }
+  };
+
+  const pop = (held: boolean = false, pokeDir: number = 0) => {
+    setCount(c => c + 1);
+    const now = performance.now();
+    const wasSleepy = now - lastPopRef.current > 12000 && countRef.current > 0 && countRef.current < 200;
+    if (!held) tapsRef.current = [...tapsRef.current.filter(x => now - x < 10000), now];
+    lastPopRef.current = now;
+    popFlashUntilRef.current = now + 140;
+    timesRef.current = [...timesRef.current.filter(x => now - x < 700), now];
+    comboRef.current = { n: now - comboRef.current.t < 900 ? comboRef.current.n + 1 : 1, t: now };
+    countRef.current += 1;
+    const isMilestone = countRef.current % 50 === 0 && countRef.current !== 200;
+    if (countRef.current % 50 === 0) milestoneRef.current = now + 1600;
+    const isFast = timesRef.current.length >= 4;
+
+    if (countRef.current === 200) {
+      hopRef.current = 1.9;
+      squashVelRef.current += 0.16;
+      playPuddingSfx('royal');
+    } else {
+      // Realistic elastic jelly boing: rebounds tall after squish + side-to-side gelatin wobble
+      squashVelRef.current += held ? 0.055 : 0.095;
+      hopRef.current = held ? 0.25 : 0.45;
+      if (isMilestone) {
+        playPuddingSfx('love');
+      } else if (wasSleepy) {
+        playPuddingSfx('wake');
+      } else if (held || isFast) {
+        playPuddingSfx('fast');
+      } else {
+        playPuddingSfx('poke');
+      }
+    }
+    const dir = pokeDir !== 0 ? pokeDir : (Math.random() - 0.5) * 1.6;
+    shearVelRef.current += dir * (held ? 1.8 : 3.2);
+    syncSprite();
+    spawnFloat('+1');
+  };
+  const popRef = useRef(pop);
+  popRef.current = pop;
+
+  const stopHold = () => {
+    if (holdRef.current) { clearInterval(holdRef.current); holdRef.current = null; }
+    setPressed(false);
+    pressedRef.current = false;
+    syncSprite();
+  };
+  const startHold = () => {
+    setPressed(true);
+    pressedRef.current = true;
+    popRef.current(true, dragRef.current.pokeDir);
+    if (holdRef.current) clearInterval(holdRef.current);
+    holdRef.current = setInterval(() => popRef.current(true, (Math.random() - 0.5) * 1.4), 115);
+  };
+  useEffect(() => () => {
+    if (holdRef.current) clearInterval(holdRef.current);
+    if (dragRef.current.timer) clearTimeout(dragRef.current.timer);
+  }, []);
+  useEffect(() => { if (count > best) setBest(count); }, [count, best]);
+  useEffect(() => { syncSprite(); }, [face, pressed, count]);
+  // taps per minute from real taps only (holding the pudding does not count), last 10 seconds, memory only
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = performance.now();
+      const recent = tapsRef.current.filter(x => now - x < 10000);
+      tapsRef.current = recent;
+      if (recent.length === 0) { setCpm(0); return; }
+      const span = Math.max(3000, Math.min(10000, now - recent[0]));
+      setCpm(Math.round((recent.length / span) * 60000));
+    }, 500);
+    return () => clearInterval(id);
+  }, []);
+
+  // Smooth 60fps gelatin spring-damper physics: volume-preserving squash-stretch + top-shear jelly wobble
+  useEffect(() => {
+    const reduce = typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let raf = 0;
+    const animate = () => {
+      raf = requestAnimationFrame(animate);
+      const now = performance.now();
+      const next = resolveSprite(now);
+      if (next !== activeSpriteRef.current) {
+        activeSpriteRef.current = next;
+        setActiveSprite(next);
+      }
+
+      const d = dragRef.current;
+      // 1) Vertical gelatin squash-and-stretch spring (negative = squished flat & wide, positive = stretched tall & slim)
+      const targetSquash = pressedRef.current ? -0.155 : 0;
+      squashVelRef.current += (targetSquash - squashRef.current) * 0.22;
+      squashVelRef.current *= 0.80;
+      squashRef.current = Math.max(-0.26, Math.min(0.24, squashRef.current + squashVelRef.current));
+
+      // 2) Horizontal jelly shear wobble (base stays anchored on surface, dome sways & jiggles like real purin)
+      if (!(d.down && d.moved)) {
+        shearVelRef.current += -shearRef.current * 0.19;
+        shearVelRef.current *= 0.84;
+        shearRef.current += shearVelRef.current;
+        if (Math.abs(shearRef.current) < 0.015 && Math.abs(shearVelRef.current) < 0.015) {
+          shearRef.current = 0;
+          shearVelRef.current = 0;
+        }
+      }
+
+      hopRef.current *= 0.82;
+      const hopPx = hopRef.current * 10;
+      const breath = reduce ? 0 : Math.sin(now / 950) * 0.014;
+      const shiver = !reduce && countRef.current >= 150 && countRef.current < 200 ? Math.sin(now / 48) * 2.6 : 0;
+
+      // Volume-preserving scale: when squished flat (sy < 1), jelly bulges wider (sx > 1)
+      const sy = Math.max(0.76, Math.min(1.22, 1 + squashRef.current + breath));
+      const sx = Math.max(0.82, Math.min(1.26, 1 / Math.sqrt(sy)));
+      const skewX = Math.max(-20, Math.min(20, shearRef.current + shiver));
+      const rotZ = skewX * 0.24;
+
+      const wrap = spriteWrapRef.current;
+      if (wrap) {
+        wrap.style.transform = `translate3d(0, ${(-hopPx).toFixed(2)}px, 0) skewX(${skewX.toFixed(2)}deg) rotate(${rotZ.toFixed(2)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      }
+      const sh = shadowRef.current;
+      if (sh) {
+        const shScale = Math.max(0.76, sx * (1 - hopRef.current * 0.12));
+        sh.style.transform = `translateX(${(skewX * 0.28).toFixed(1)}px) scaleX(${shScale.toFixed(3)})`;
+        sh.style.opacity = Math.max(0.55, 1 - hopRef.current * 0.28).toFixed(3);
+      }
+    };
+    animate();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const tier = cpm <= 0 ? '' : cpm < 60 ? (th ? 'จิ้มเบาๆ' : 'Gentle poke') : cpm < 150 ? (th ? 'เริ่มเด้ง' : 'Getting jiggly') : cpm < 300 ? (th ? 'มือไวเด้งรัว' : 'Rapid jiggle') : cpm < 450 ? (th ? 'เด้งสายฟ้า' : 'Turbo wobble') : (th ? 'เทพแห่งพุดดิ้ง' : 'Pudding master');
+  const stageText = count >= 200
+    ? (th ? 'แปลงร่างเป็นพุดดิ้งมงกุฎแล้ว' : 'Evolved into Royal Pudding')
+    : count >= 100
+      ? (th ? 'พุดดิ้งเริ่มเรืองแสง! อีก ' + (200 - count) + ' ครั้ง' : 'Glowing! ' + (200 - count) + ' taps to royal form')
+      : count > 0
+        ? (th ? 'แปลงร่างในอีก ' + (200 - count) + ' ครั้ง' : 'Evolves in ' + (200 - count) + ' taps')
+        : (th ? 'จิ้มพุดดิ้งเพื่อเริ่มเติมพลังวิบวับ' : 'Tap the pudding to charge it up');
+  const sz = 'min(74vw, 310px)';
+  const chip = cn('px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-bold border transition-all active:scale-95', dark ? 'bg-white/5 border-white/10 text-purple-200 hover:bg-white/10' : 'bg-white/60 border-white/70 text-purple-600 hover:bg-white/80');
+
+  return (
+    <div className="max-w-md mx-auto flex flex-col items-center gap-5 pt-4 pb-24 xl:pb-8 text-center select-none">
+      <div>
+        <h2 className={cn('text-xl sm:text-2xl font-black tracking-tight', dark ? 'text-slate-100' : 'text-purple-900')}>{th ? 'ความบันเทิง' : 'Entertainment'}</h2>
+        <p className={cn('mt-1 text-[10px] sm:text-xs font-medium', dark ? 'text-slate-500' : 'text-purple-400')}>{th ? 'แตะ กดค้าง หรือลากซ้ายขวาเพื่อเขย่าพุดดิ้งเด้งดึ๋ง' : 'Tap, hold, or drag sideways to jiggle the pudding'}</p>
+      </div>
+
+      <div className="flex flex-col items-center leading-none">
+        <span className={cn('text-6xl sm:text-7xl font-extrabold tabular-nums tracking-tight', dark ? 'text-purple-300' : 'text-purple-700')}>{count.toLocaleString()}</span>
+        <span className={cn('mt-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.18em]', dark ? 'text-slate-500' : 'text-purple-400')}>{th ? 'เด้งแล้ว' : 'Jiggles'}</span>
+      </div>
+
+      <div className="relative flex items-center justify-center" style={{ width: sz, height: sz }}>
+        {pops.map(p => (
+          <motion.span
+            key={'t' + p.id}
+            aria-hidden="true"
+            initial={{ opacity: 1, y: 0 }}
+            animate={{ opacity: 0, y: -70 }}
+            transition={{ duration: 0.7, ease: 'easeOut' }}
+            className={cn('pointer-events-none absolute top-1/4 z-20 text-sm font-black whitespace-nowrap', dark ? 'text-purple-200' : 'text-purple-500')}
+            style={{ left: 'calc(50% + ' + p.x + 'px)' }}
+          >{p.text}</motion.span>
+        ))}
+        <button
+          type="button"
+          aria-label={th ? 'พุดดิ้ง กดเพื่อให้เด้งดึ๋ง ลากซ้ายขวาเพื่อเขย่า' : 'Pudding, press to jiggle, drag to wobble'}
+          onPointerDown={(e) => {
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = rect.width ? ((e.clientX - rect.left) / rect.width - 0.5) * 2 : 0;
+            const d = dragRef.current;
+            d.down = true; d.moved = false; d.held = false; d.sx = e.clientX; d.lx = e.clientX;
+            d.pokeDir = Math.abs(relX) > 0.12 ? -Math.sign(relX) * Math.min(1.3, Math.abs(relX) * 1.4) : (Math.random() - 0.5);
+            // Immediate gelatin squish & slight lateral wobble on finger contact
+            squashVelRef.current -= 0.045;
+            shearVelRef.current += d.pokeDir * 1.4;
+            setPressed(true);
+            pressedRef.current = true;
+            syncSprite();
+            if (d.timer) clearTimeout(d.timer);
+            d.timer = setTimeout(() => { if (d.down && !d.moved) { d.held = true; startHold(); } }, 170);
+          }}
+          onPointerMove={(e) => {
+            const d = dragRef.current;
+            if (!d.down) return;
+            const dx = e.clientX - d.lx;
+            d.lx = e.clientX;
+            if (!d.moved && Math.abs(e.clientX - d.sx) > 8) {
+              d.moved = true;
+              if (d.timer) clearTimeout(d.timer);
+              stopHold();
+            }
+            if (d.moved) {
+              // Shears the jelly top in the drag direction (negative skewX leans top right when dragging right)
+              shearRef.current = Math.max(-18, Math.min(18, shearRef.current - dx * 0.22));
+              shearVelRef.current = Math.max(-8, Math.min(8, -dx * 0.26));
+              if (Math.abs(dx) > 4) playPuddingSfx('jiggle');
+            }
+          }}
+          onPointerUp={() => {
+            const d = dragRef.current;
+            if (!d.down) return;
+            d.down = false;
+            if (d.timer) clearTimeout(d.timer);
+            if (d.held) stopHold();
+            else { setPressed(false); pressedRef.current = false; if (!d.moved) popRef.current(false, d.pokeDir); else syncSprite(); }
+          }}
+          onPointerCancel={() => {
+            const d = dragRef.current;
+            d.down = false;
+            if (d.timer) clearTimeout(d.timer);
+            stopHold();
+          }}
+          onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); popRef.current(e.repeat); } }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="relative flex items-center justify-center w-full h-full outline-none focus:outline-none focus-visible:outline-none cursor-grab active:cursor-grabbing"
+          style={{ touchAction: 'pan-y', WebkitTapHighlightColor: 'transparent', border: 'none', outline: 'none', boxShadow: 'none', background: 'transparent', backdropFilter: 'none', borderRadius: 0 }}
+        >
+          {/* Soft translucent lavender aura when glowing or evolved */}
+          {count >= 100 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-[14%] rounded-full blur-2xl transition-opacity duration-500"
+              style={{
+                background: count >= 200
+                  ? (dark ? 'radial-gradient(circle, rgba(232,121,249,0.28) 0%, rgba(250,204,21,0.14) 55%, transparent 75%)' : 'radial-gradient(circle, rgba(217,70,239,0.18) 0%, rgba(251,191,36,0.12) 55%, transparent 75%)')
+                  : (dark ? 'radial-gradient(circle, rgba(192,132,252,0.24) 0%, rgba(244,114,182,0.10) 60%, transparent 78%)' : 'radial-gradient(circle, rgba(192,132,252,0.18) 0%, rgba(244,114,182,0.08) 60%, transparent 78%)')
+              }}
+            />
+          )}
+          {/* Realistic 2-layer radially feathered ground shadow (tight contact occlusion + soft ambient falloff) */}
+          <div
+            ref={shadowRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-[16.5%] left-1/2 -ml-[41%] w-[82%] h-[12%] will-change-transform"
+          >
+            {/* Outer soft ambient shadow fading smoothly to transparent along all edges */}
+            <div
+              className="absolute inset-0 blur-[6px]"
+              style={{
+                background: dark
+                  ? 'radial-gradient(ellipse 50% 48% at 50% 52%, rgba(4, 1, 14, 0.56) 0%, rgba(8, 3, 24, 0.26) 44%, rgba(10, 4, 28, 0.07) 70%, transparent 100%)'
+                  : 'radial-gradient(ellipse 50% 48% at 50% 52%, rgba(98, 56, 136, 0.16) 0%, rgba(120, 76, 160, 0.08) 44%, rgba(132, 88, 170, 0.025) 70%, transparent 100%)',
+              }}
+            />
+            {/* Tight contact occlusion tucked directly beneath the scalloped pudding base */}
+            <div
+              className="absolute inset-x-[13%] top-[20%] h-[42%] blur-[2.5px]"
+              style={{
+                background: dark
+                  ? 'radial-gradient(ellipse 50% 50% at 50% 50%, rgba(0, 0, 0, 0.62) 0%, rgba(6, 2, 18, 0.26) 50%, transparent 82%)'
+                  : 'radial-gradient(ellipse 50% 50% at 50% 50%, rgba(92, 48, 128, 0.22) 0%, rgba(112, 66, 148, 0.10) 50%, transparent 82%)',
+              }}
+            />
+          </div>
+          {/* Preloaded stacked 3D translucent jelly pudding sprites anchored at flat base (50% 80%) */}
+          <div
+            ref={spriteWrapRef}
+            className="pointer-events-none relative w-[96%] h-[96%] will-change-transform"
+            style={{ transformOrigin: '50% 80%' }}
+          >
+            {PUDDING_SPRITE_ENTRIES.map(([key, src]) => (
+              <img
+                key={key}
+                src={src}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                decoding="async"
+                className={cn(
+                  'pointer-events-none absolute inset-0 w-full h-full object-contain select-none',
+                  activeSprite === key ? 'opacity-100' : 'opacity-0'
+                )}
+              />
+            ))}
+          </div>
+        </button>
+      </div>
+
+      <div className={cn('flex items-center gap-4 text-[10px] sm:text-xs font-bold', dark ? 'text-slate-400' : 'text-purple-500')}>
+        <span>{th ? 'สูงสุดในรอบนี้' : 'Best round'} <b className="tabular-nums">{best.toLocaleString()}</b></span>
+        <span className="opacity-40">|</span>
+        <span>{th ? 'ความถี่' : 'Rate'} <b className="tabular-nums">{cpm.toLocaleString()}</b> {th ? 'ครั้ง/นาที' : 'taps/min'}</span>
+      </div>
+      <p className={cn('min-h-[1rem] text-[10px] sm:text-xs font-bold', dark ? 'text-purple-300' : 'text-purple-500')}>{[tier, stageText].filter(Boolean).join(' · ')}</p>
+
+      <div className="flex items-center gap-2 flex-wrap justify-center">
+        <button
+          type="button"
+          className={chip}
+          onClick={() => {
+            const nextFace = (face + 1) % 6;
+            setFace(nextFace);
+            const moods: PuddingSfxMood[] = ['poke', 'smile', 'fast', 'love', 'star', 'sleepy'];
+            playPuddingSfx(moods[nextFace]);
+          }}
+        >{th ? 'เปลี่ยนหน้า' : 'Change face'}</button>
+        <button type="button" className={chip} onClick={() => { setCount(0); countRef.current = 0; tapsRef.current = []; milestoneRef.current = 0; popFlashUntilRef.current = 0; setCpm(0); syncSprite(); playPuddingSfx('smile'); }}>{th ? 'เริ่มรอบใหม่' : 'New round'}</button>
+        <button type="button" className={chip} onClick={() => setSound(s => !s)}>{th ? (sound ? 'เสียง: เปิด' : 'เสียง: ปิด') : (sound ? 'Sound: on' : 'Sound: off')}</button>
+      </div>
+      <p className={cn('text-[9px] font-medium', dark ? 'text-slate-600' : 'text-purple-300')}>{th ? 'หน้าแรกเปลี่ยนเองตามการเล่น: จิ้มรัวๆ จะยิ้มตาหยี ครบทุก 50 ครั้งตาเป็นหัวใจ ครบ 100 ครั้งเริ่มเรืองแสง ปล่อยไว้นานจะง่วง' : 'Auto face reacts as you play: fast taps smile, every 50 taps heart eyes, glows at 100, sleepy when idle'}</p>
+    </div>
+  );
+}
+
+const COMPANION_FACES: { key: PuddingSpriteKey; src: string }[] = [
+  { key: 'smile', src: PUDDING_SPRITES.smile },
+  { key: 'happy', src: PUDDING_SPRITES.happy },
+  { key: 'love', src: PUDDING_SPRITES.love },
+  { key: 'pop', src: PUDDING_SPRITES.pop },
+  { key: 'star', src: PUDDING_SPRITES.star },
+];
+
+/** Decorative interactive translucent pudding companion (not a game: jiggles & changes expression when poked). */
+function PuddingCompanion({ dark, lang, className }: { dark: boolean; lang: string; className?: string }) {
+  const [face, setFace] = useState<PuddingSpriteKey>('smile');
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const shadowRef = useRef<HTMLDivElement>(null);
+  const pressedRef = useRef(false);
+  const squashRef = useRef(0);
+  const squashVelRef = useRef(0);
+  const shearRef = useRef(0);
+  const shearVelRef = useRef(0);
+  const tapCountRef = useRef(0);
+  const resetTimerRef = useRef<any>(null);
+  const audioRef = useRef<any>(null);
+
+  const playSoftBoing = (kind: PuddingSpriteKey, stepIdx: number) => {
+    try {
+      const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!AC) return;
+      const ctx: AudioContext = audioRef.current || (audioRef.current = new AC());
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const t0 = ctx.currentTime + 0.005;
+      const freq = KIRBY_SCALE[stepIdx % 6];
+      playJellyBoingPop(ctx, t0, freq, 0.085, false);
+      if (kind === 'star' || kind === 'love') {
+        playSparklePing(ctx, t0 + 0.06, Math.min(2637, freq * 2), 0.05, 0.2);
+      }
+    } catch { /* sound is optional */ }
+  };
+
+  useEffect(() => {
+    const reduce = typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const now = performance.now();
+      const targetSquash = pressedRef.current ? -0.14 : 0;
+      squashVelRef.current += (targetSquash - squashRef.current) * 0.22;
+      squashVelRef.current *= 0.80;
+      squashRef.current = Math.max(-0.22, Math.min(0.20, squashRef.current + squashVelRef.current));
+
+      shearVelRef.current += -shearRef.current * 0.19;
+      shearVelRef.current *= 0.83;
+      shearRef.current += shearVelRef.current;
+      if (Math.abs(shearRef.current) < 0.015 && Math.abs(shearVelRef.current) < 0.015) {
+        shearRef.current = 0;
+        shearVelRef.current = 0;
+      }
+
+      const breath = reduce ? 0 : Math.sin(now / 1100) * 0.012;
+      const sy = Math.max(0.78, Math.min(1.2, 1 + squashRef.current + breath));
+      const sx = Math.max(0.84, Math.min(1.24, 1 / Math.sqrt(sy)));
+      const skewX = Math.max(-15, Math.min(15, shearRef.current));
+      const rotZ = skewX * 0.22;
+
+      if (wrapRef.current) {
+        wrapRef.current.style.transform = `skewX(${skewX.toFixed(2)}deg) rotate(${rotZ.toFixed(2)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      }
+      if (shadowRef.current) {
+        const sScaleX = sx * (1 - squashRef.current * 0.18);
+        const sScaleY = Math.max(0.84, Math.min(1.18, 1 - squashRef.current * 0.45));
+        const sOpacity = Math.max(0.82, Math.min(1.15, 1 - squashRef.current * 0.7));
+        shadowRef.current.style.transform = `translateX(${(skewX * 0.32).toFixed(1)}px) scale(${sScaleX.toFixed(3)}, ${sScaleY.toFixed(3)})`;
+        shadowRef.current.style.opacity = sOpacity.toFixed(3);
+      }
+    };
+    tick();
+    return () => {
+      cancelAnimationFrame(raf);
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    };
+  }, []);
+
+  const react = (relX: number) => {
+    const dir = Math.abs(relX) > 0.12 ? -Math.sign(relX) * 1.1 : (Math.random() - 0.5) * 1.4;
+    squashVelRef.current += 0.085;
+    shearVelRef.current += dir * 2.8;
+    tapCountRef.current += 1;
+    const seq: PuddingSpriteKey[] = ['happy', 'happy', 'love', 'pop', 'star'];
+    const nextFace = seq[(tapCountRef.current - 1) % seq.length];
+    setFace(nextFace);
+    playSoftBoing(nextFace, tapCountRef.current - 1);
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => setFace('smile'), 1600);
+  };
+
+  return (
+    <button
+      type="button"
+      aria-label={lang === 'th' ? 'พุดดิ้งตกแต่ง แตะเพื่อเล่น' : 'Decorative pudding, tap to react'}
+      onPointerDown={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = rect.width ? ((e.clientX - rect.left) / rect.width - 0.5) * 2 : 0;
+        pressedRef.current = true;
+        squashVelRef.current -= 0.04;
+        shearVelRef.current += (relX >= 0 ? -1 : 1) * 1.1;
+        setFace('pop');
+      }}
+      onPointerUp={(e) => {
+        if (!pressedRef.current) return;
+        pressedRef.current = false;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = rect.width ? ((e.clientX - rect.left) / rect.width - 0.5) * 2 : 0;
+        react(relX);
+      }}
+      onPointerLeave={() => {
+        if (pressedRef.current) {
+          pressedRef.current = false;
+          setFace('smile');
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          react(0);
+        }
+      }}
+      className={cn('relative flex items-center justify-center shrink-0 select-none cursor-pointer outline-none focus:outline-none', className)}
+      style={{ WebkitTapHighlightColor: 'transparent', border: 'none', background: 'transparent', boxShadow: 'none', backdropFilter: 'none' }}
+    >
+      {/* Soft overhead studio backlight halo behind the translucent jelly */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-[12%] left-[10%] w-[78%] h-[70%] rounded-full blur-[16px]"
+        style={{
+          background: dark
+            ? 'radial-gradient(circle at 38% 30%, rgba(224, 168, 255, 0.22) 0%, rgba(168, 85, 247, 0.10) 48%, transparent 76%)'
+            : 'radial-gradient(circle at 38% 30%, rgba(255, 255, 255, 0.88) 0%, rgba(244, 198, 255, 0.36) 48%, transparent 76%)',
+        }}
+      />
+
+      {/* Realistic 3-layer studio ground shadow + translucent jelly caustic light */}
+      <div
+        ref={shadowRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-[9.5%] left-1/2 -ml-[47%] w-[94%] h-[22%] will-change-transform"
+      >
+        {/* 1. Soft directional cast penumbra (shifted slightly down-right from top-left light) */}
+        <div
+          className="absolute inset-0 blur-[7px]"
+          style={{
+            background: dark
+              ? 'radial-gradient(ellipse 48% 45% at 53% 56%, rgba(4, 1, 14, 0.84) 0%, rgba(12, 4, 30, 0.48) 50%, transparent 92%)'
+              : 'radial-gradient(ellipse 48% 45% at 53% 56%, rgba(92, 38, 140, 0.38) 0%, rgba(118, 60, 166, 0.21) 48%, rgba(142, 84, 188, 0.06) 74%, transparent 94%)',
+          }}
+        />
+        {/* 2. Tight contact ambient occlusion directly beneath the pudding base */}
+        <div
+          className="absolute inset-x-[13%] top-[14%] h-[42%] blur-[2.5px]"
+          style={{
+            background: dark
+              ? 'radial-gradient(ellipse 50% 48% at 50% 50%, rgba(0, 0, 0, 0.88) 0%, rgba(8, 2, 22, 0.48) 52%, transparent 88%)'
+              : 'radial-gradient(ellipse 50% 48% at 50% 50%, rgba(66, 22, 108, 0.56) 0%, rgba(92, 38, 138, 0.30) 48%, rgba(116, 60, 162, 0.09) 76%, transparent 92%)',
+          }}
+        />
+        {/* 3. Translucent subsurface caustic light refracted through pink-lavender jelly */}
+        <div
+          className="absolute inset-x-[24%] top-[30%] h-[38%] blur-[4px]"
+          style={{
+            background: dark
+              ? 'radial-gradient(ellipse 44% 40% at 55% 56%, rgba(244, 172, 255, 0.32) 0%, rgba(192, 112, 255, 0.14) 48%, transparent 82%)'
+              : 'radial-gradient(ellipse 44% 40% at 55% 56%, rgba(255, 196, 244, 0.52) 0%, rgba(236, 158, 255, 0.22) 46%, transparent 82%)',
+          }}
+        />
+      </div>
+
+      <div
+        ref={wrapRef}
+        className="pointer-events-none relative w-full h-full will-change-transform"
+        style={{
+          transformOrigin: '50% 80%',
+          filter: dark
+            ? 'drop-shadow(0 10px 16px rgba(4, 1, 14, 0.52)) drop-shadow(0 0 12px rgba(216, 148, 255, 0.14))'
+            : 'drop-shadow(0 7px 11px rgba(102, 46, 148, 0.16)) drop-shadow(0 2px 3px rgba(84, 34, 128, 0.12))',
+        }}
+      >
+        {COMPANION_FACES.map(({ key, src }) => (
+          <img
+            key={key}
+            src={src}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            decoding="async"
+            className={cn(
+              'pointer-events-none absolute inset-0 w-full h-full object-contain select-none',
+              face === key ? 'opacity-100' : 'opacity-0'
+            )}
+          />
+        ))}
+        {/* Subtle glossy top-left specular gleam moving with the jelly dome */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[25%] left-[25%] w-[20%] h-[10%] -rotate-18 rounded-full blur-[3px]"
+          style={{
+            background: dark
+              ? 'radial-gradient(ellipse at 50% 50%, rgba(255, 244, 255, 0.38) 0%, rgba(255, 224, 255, 0.08) 60%, transparent 100%)'
+              : 'radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.65) 0%, rgba(255, 240, 255, 0.18) 58%, transparent 100%)',
+          }}
+        />
+      </div>
+    </button>
+  );
+}
+
+type SchoolEventLink = { label: string; url: string };
+type SchoolEvent = { id: string; title: string; date: string; endDate?: string; category: string; note?: string; links?: SchoolEventLink[]; createdBy?: string };
+const EVENT_CATS: Record<string, { th: string; en: string; light: string; dark: string }> = {
+  deadline: { th: 'กำหนดส่ง', en: 'Deadline', light: 'bg-rose-50 text-rose-700 border-rose-200', dark: 'bg-rose-500/15 text-rose-200 border-rose-500/30' },
+  exam: { th: 'สอบ', en: 'Exam', light: 'bg-amber-50 text-amber-700 border-amber-200', dark: 'bg-amber-500/15 text-amber-200 border-amber-500/30' },
+  meeting: { th: 'ประชุม', en: 'Meeting', light: 'bg-sky-50 text-sky-700 border-sky-200', dark: 'bg-sky-500/15 text-sky-200 border-sky-500/30' },
+  holiday: { th: 'วันหยุด', en: 'Holiday', light: 'bg-emerald-50 text-emerald-700 border-emerald-200', dark: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/30' },
+  other: { th: 'อื่น ๆ', en: 'Other', light: 'bg-purple-50 text-purple-700 border-purple-200', dark: 'bg-purple-500/15 text-purple-200 border-purple-500/30' },
+};
+const EVENT_YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+function ymdLocal(d: Date = new Date()): string {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function daysFromTo(a: string, b: string): number {
+  return Math.round((Date.parse(b + 'T00:00:00') - Date.parse(a + 'T00:00:00')) / 86400000);
+}
+function fmtEventDate(s: string, lang: string): string {
+  try { return new Date(s + 'T00:00:00').toLocaleDateString(lang === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return s; }
+}
+function fmtEventRange(e: SchoolEvent, lang: string): string {
+  return e.endDate && e.endDate > e.date ? fmtEventDate(e.date, lang) + ' – ' + fmtEventDate(e.endDate, lang) : fmtEventDate(e.date, lang);
+}
+function fmtEventMonth(key: string, lang: string): string {
+  try { return new Date(key + '-01T00:00:00').toLocaleDateString(lang === 'th' ? 'th-TH' : 'en-GB', { month: 'long', year: 'numeric' }); } catch { return key; }
+}
+function eventWhen(e: SchoolEvent, today: string, th: boolean): { label: string; urgent: boolean } {
+  const end = e.endDate || e.date;
+  const n = daysFromTo(today, e.date);
+  if (end < today) return { label: th ? 'ผ่านแล้ว' : 'Past', urgent: false };
+  if (n < 0) return { label: th ? 'กำลังดำเนินอยู่' : 'Ongoing', urgent: true };
+  if (n === 0) return { label: th ? 'วันนี้' : 'Today', urgent: true };
+  if (n === 1) return { label: th ? 'พรุ่งนี้' : 'Tomorrow', urgent: true };
+  return { label: th ? 'อีก ' + n + ' วัน' : 'In ' + n + ' days', urgent: n <= 3 };
+}
+
+function useSchoolEvents(enabled: boolean) {
+  const [events, setEvents] = useState<SchoolEvent[]>([]);
+  const [error, setError] = useState<boolean>(false);
+  useEffect(() => {
+    if (!enabled) { setEvents([]); setError(false); return; }
+    try {
+      const unsub = onSnapshot(
+        collection(db, 'school_events'),
+        (snap) => {
+          const list: SchoolEvent[] = [];
+          snap.forEach((d) => {
+            const x: any = d.data();
+            if (typeof x.title !== 'string' || typeof x.date !== 'string' || !EVENT_YMD_RE.test(x.date)) return;
+            list.push({
+              id: d.id,
+              title: x.title,
+              date: x.date,
+              endDate: typeof x.endDate === 'string' && EVENT_YMD_RE.test(x.endDate) ? x.endDate : undefined,
+              category: typeof x.category === 'string' && EVENT_CATS[x.category] ? x.category : 'other',
+              note: typeof x.note === 'string' ? x.note : undefined,
+              createdBy: typeof x.createdBy === 'string' ? x.createdBy : undefined,
+              links: Array.isArray(x.links)
+                ? x.links
+                    .filter((l: any) => l && typeof l.label === 'string' && typeof l.url === 'string' && /^https:\/\/\S+$/i.test(l.url))
+                    .slice(0, 5)
+                    .map((l: any) => ({ label: l.label.slice(0, 60), url: l.url }))
+                : undefined,
+            });
+          });
+          list.sort((a, b) => a.date.localeCompare(b.date));
+          setEvents(list);
+          setError(false);
+        },
+        () => setError(true)
+      );
+      return () => unsub();
+    } catch {
+      setError(true);
+    }
+  }, [enabled]);
+  return { events, error };
+}
+
+function EventLinkChips({ links, dark }: { links?: SchoolEventLink[]; dark: boolean }) {
+  if (!links || links.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5 mt-2">
+      {links.map((l, i) => (
+        <a key={i} href={l.url} target="_blank" rel="noopener noreferrer"
+          className={cn("inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold max-w-full", dark ? "bg-slate-800 border-slate-700 text-sky-300 hover:bg-slate-700" : "bg-white border-purple-200 text-purple-700 hover:bg-purple-50")}>
+          <ExternalLink className="w-3 h-3 shrink-0" />
+          <span className="truncate">{l.label}</span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function SchoolEventForm({ initial, theme, lang, user, onClose }: { initial: SchoolEvent | null; theme: string; lang: string; user: any; onClose: () => void }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const [title, setTitle] = useState<string>(initial?.title || '');
+  const [date, setDate] = useState<string>(initial?.date || ymdLocal());
+  const [endDate, setEndDate] = useState<string>(initial?.endDate || '');
+  const [category, setCategory] = useState<string>(initial?.category || 'deadline');
+  const [note, setNote] = useState<string>(initial?.note || '');
+  const [links, setLinks] = useState<SchoolEventLink[]>(initial?.links && initial.links.length ? initial.links.map((l) => ({ ...l })) : [{ label: '', url: '' }]);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [err, setErr] = useState<string | null>(null);
+  const inputCls = cn("w-full px-3 py-2 rounded-xl border text-sm font-medium outline-none", dark ? "bg-slate-950 border-slate-700 text-slate-100 focus:border-purple-400" : "bg-white border-purple-200 text-purple-950 focus:border-purple-500");
+  const labelCls = cn("block text-[11px] font-black uppercase tracking-wider mb-1", dark ? "text-slate-400" : "text-purple-500");
+
+  const save = async () => {
+    setErr(null);
+    if (!title.trim()) { setErr(th ? 'กรุณากรอกชื่อรายการ' : 'Please enter a title'); return; }
+    if (!EVENT_YMD_RE.test(date)) { setErr(th ? 'กรุณาเลือกวันที่' : 'Please pick a date'); return; }
+    if (endDate && !EVENT_YMD_RE.test(endDate)) { setErr(th ? 'วันที่สิ้นสุดไม่ถูกต้อง' : 'Invalid end date'); return; }
+    const cleanLinks = links.filter((l) => l.url.trim()).map((l) => ({ label: (l.label.trim() || l.url.trim()).slice(0, 60), url: l.url.trim() }));
+    if (cleanLinks.some((l) => !/^https:\/\/\S+$/i.test(l.url))) { setErr(th ? 'ลิงก์ต้องขึ้นต้นด้วย https:// และไม่มีช่องว่าง' : 'Links must start with https:// and contain no spaces'); return; }
+    const payload: any = { title: title.trim().slice(0, 150), date, category, updatedBy: user?.uid || '', updatedAt: serverTimestamp() };
+    const owner = initial ? initial.createdBy : user?.uid;
+    if (owner) payload.createdBy = owner;
+    if (endDate && endDate > date) payload.endDate = endDate;
+    if (note.trim()) payload.note = note.trim().slice(0, 1000);
+    if (cleanLinks.length) payload.links = cleanLinks.slice(0, 5);
+    setBusy(true);
+    try {
+      if (initial) await setDoc(doc(db, 'school_events', initial.id), payload);
+      else await addDoc(collection(db, 'school_events'), payload);
+      onClose();
+    } catch (e: any) {
+      setBusy(false);
+      setErr(th ? 'บันทึกไม่สำเร็จ (อาจยังไม่ได้ตั้งสิทธิ์ Firestore ของปฏิทิน)' : 'Save failed (Firestore rules for the calendar may not be set yet)');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[9998] bg-black/40 flex items-center justify-center p-3" onClick={onClose}>
+      <div data-popup="true" onClick={(e) => e.stopPropagation()}
+        className={cn("w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border shadow-xl p-4 text-left", dark ? "bg-slate-900 border-slate-700 text-slate-100" : "bg-white border-purple-200 text-purple-950")}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-base font-black">{initial ? (th ? 'แก้ไขรายการ' : 'Edit item') : (th ? 'เพิ่มรายการ' : 'Add item')}</h3>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg opacity-70 hover:opacity-100"><X className="w-4 h-4" /></button>
+        </div>
+        <div className="flex flex-col gap-3">
+          <div>
+            <label className={labelCls}>{th ? 'ชื่อรายการ' : 'Title'}</label>
+            <input className={inputCls} value={title} maxLength={150} onChange={(e) => setTitle(e.target.value)} placeholder={th ? 'เช่น ส่งคะแนนกลางภาค' : 'e.g. Midterm scores due'} />
+          </div>
+          <div>
+            <label className={labelCls}>{th ? 'ประเภท' : 'Type'}</label>
+            <div className="flex flex-wrap gap-1.5">
+              {Object.keys(EVENT_CATS).map((k) => (
+                <button key={k} type="button" onClick={() => setCategory(k)}
+                  className={cn("px-2.5 py-1 rounded-lg border text-xs font-bold", category === k ? (dark ? EVENT_CATS[k].dark : EVENT_CATS[k].light) : (dark ? "border-slate-700 text-slate-400" : "border-purple-100 text-slate-500"))}>
+                  {th ? EVENT_CATS[k].th : EVENT_CATS[k].en}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className={labelCls}>{th ? 'วันที่' : 'Date'}</label>
+              <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+            <div>
+              <label className={labelCls}>{th ? 'ถึงวันที่ (ถ้ามี)' : 'Until (optional)'}</label>
+              <input type="date" className={inputCls} value={endDate} min={date} onChange={(e) => setEndDate(e.target.value)} />
+            </div>
+          </div>
+          <div>
+            <label className={labelCls}>{th ? 'รายละเอียด' : 'Details'}</label>
+            <textarea className={cn(inputCls, "min-h-[70px]")} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder={th ? 'รายละเอียดเพิ่มเติม (ไม่บังคับ)' : 'Optional notes'} />
+          </div>
+          <div>
+            <label className={labelCls}>{th ? 'ลิงก์ที่เกี่ยวข้อง (สูงสุด 5)' : 'Related links (max 5)'}</label>
+            <div className="flex flex-col gap-2">
+              {links.map((l, i) => (
+                <div key={i} className="flex flex-col gap-1 sm:flex-row sm:items-center">
+                  <input className={cn(inputCls, "sm:w-2/5")} value={l.label} maxLength={60} placeholder={th ? 'ชื่อลิงก์' : 'Label'}
+                    onChange={(e) => setLinks(links.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+                  <input className={inputCls} value={l.url} placeholder="https://..."
+                    onChange={(e) => setLinks(links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} />
+                  <button type="button" onClick={() => setLinks(links.length > 1 ? links.filter((_, j) => j !== i) : [{ label: '', url: '' }])}
+                    className={cn("px-2 py-1 rounded-lg text-xs font-bold shrink-0", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ลบ' : 'Remove'}</button>
+                </div>
+              ))}
+              {links.length < 5 && (
+                <button type="button" onClick={() => setLinks([...links, { label: '', url: '' }])}
+                  className={cn("self-start px-2.5 py-1 rounded-lg border text-xs font-bold", dark ? "border-slate-700 text-purple-300 hover:bg-slate-800" : "border-purple-200 text-purple-600 hover:bg-purple-50")}>
+                  + {th ? 'เพิ่มลิงก์' : 'Add link'}
+                </button>
+              )}
+            </div>
+          </div>
+          {err && <div className={cn("text-xs font-bold px-3 py-2 rounded-xl border", dark ? "bg-rose-500/15 border-rose-500/30 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-700")}>{err}</div>}
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={onClose} className={cn("px-3 py-2 rounded-xl text-sm font-bold", dark ? "text-slate-300 hover:bg-slate-800" : "text-slate-600 hover:bg-purple-50")}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+            <button type="button" disabled={busy} onClick={save} className="px-4 py-2 rounded-xl text-sm font-black text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-60">{busy ? (th ? 'กำลังบันทึก…' : 'Saving…') : (th ? 'บันทึก' : 'Save')}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SchoolCalendarPanel({ events, error, theme, lang, admin, user }: { events: SchoolEvent[]; error: boolean; theme: string; lang: string; admin: boolean; user: any }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const today = ymdLocal();
+  const [editing, setEditing] = useState<SchoolEvent | 'new' | null>(null);
+  const [showPast, setShowPast] = useState<boolean>(false);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const upcoming = events.filter((e) => (e.endDate || e.date) >= today);
+  const past = events.filter((e) => (e.endDate || e.date) < today).slice().reverse();
+  const months = Array.from(new Set(upcoming.map((e) => e.date.slice(0, 7))));
+  const card = cn("rounded-2xl border p-3 sm:p-4 text-left", dark ? "bg-slate-900/60 border-white/5" : "bg-white/70 border-white/70 shadow-sm");
+
+  const remove = async (id: string) => {
+    setDelErr(null);
+    try { await deleteDoc(doc(db, 'school_events', id)); setConfirmId(null); }
+    catch { setDelErr(th ? 'ลบไม่สำเร็จ (ตรวจสอบสิทธิ์ Firestore)' : 'Delete failed (check Firestore rules)'); }
+  };
+
+  const renderItem = (e: SchoolEvent, isPast: boolean) => {
+    const cat = EVENT_CATS[e.category] || EVENT_CATS.other;
+    const when = eventWhen(e, today, th);
+    const dd = new Date(e.date + 'T00:00:00');
+    return (
+      <div key={e.id} className={cn(card, isPast && "opacity-60")}>
+        <div className="flex gap-3">
+          <div className={cn("w-12 shrink-0 rounded-xl py-1.5 flex flex-col items-center justify-center", dark ? "bg-slate-800" : "bg-purple-50")}>
+            <span className={cn("text-lg font-black leading-none", dark ? "text-slate-100" : "text-purple-900")}>{dd.getDate()}</span>
+            <span className={cn("text-[10px] font-bold mt-0.5", dark ? "text-slate-400" : "text-purple-400")}>{dd.toLocaleDateString(th ? 'th-TH' : 'en-GB', { month: 'short' })}</span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={cn("font-black text-sm break-words", dark ? "text-slate-100" : "text-purple-950")}>{e.title}</span>
+              <span className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", dark ? cat.dark : cat.light)}>{th ? cat.th : cat.en}</span>
+              {!isPast && <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black", when.urgent ? "bg-rose-500 text-white" : (dark ? "bg-slate-800 text-slate-300" : "bg-purple-100 text-purple-700"))}>{when.label}</span>}
+            </div>
+            <div className={cn("text-[11px] font-bold mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{fmtEventRange(e, lang)}</div>
+            {e.note && <div className={cn("text-xs mt-1.5 whitespace-pre-line break-words", dark ? "text-slate-300" : "text-slate-600")}>{e.note}</div>}
+            <EventLinkChips links={e.links} dark={dark} />
+            {(isAdminEmail(user?.email) || (!!e.createdBy && e.createdBy === user?.uid)) && (
+              <div className="flex items-center gap-2 mt-2">
+                <button type="button" onClick={() => setEditing(e)} className={cn("text-xs font-bold", dark ? "text-purple-300" : "text-purple-600")}>{th ? 'แก้ไข' : 'Edit'}</button>
+                {confirmId === e.id ? (
+                  <>
+                    <button type="button" onClick={() => remove(e.id)} className="text-xs font-black text-rose-500">{th ? 'ยืนยันลบ' : 'Confirm delete'}</button>
+                    <button type="button" onClick={() => setConfirmId(null)} className={cn("text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => { setDelErr(null); setConfirmId(e.id); }} className={cn("text-xs font-bold", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ลบ' : 'Delete'}</button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-4 text-left">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className={cn("text-xl sm:text-2xl font-black tracking-tight flex items-center gap-3", dark ? "text-slate-100" : "text-purple-900")}>
+          <span className={cn("w-9 h-9 rounded-2xl flex items-center justify-center shrink-0", dark ? "bg-amber-500/15 text-amber-300" : "bg-amber-50 text-amber-500")}><Calendar className="w-5 h-5" /></span>
+          {th ? 'ปฏิทินและกำหนดส่ง' : 'Calendar & Deadlines'}
+        </h2>
+        {admin && (
+          <button type="button" onClick={() => setEditing('new')} className="px-3 py-2 rounded-xl text-xs sm:text-sm font-black text-white bg-purple-600 hover:bg-purple-700 shrink-0">+ {th ? 'เพิ่มรายการ' : 'Add item'}</button>
+        )}
+      </div>
+      {error && <div className={cn("text-xs font-bold px-3 py-2 rounded-xl border", dark ? "bg-rose-500/15 border-rose-500/30 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-700")}>{th ? 'ยังโหลดข้อมูลปฏิทินไม่ได้' : 'Could not load the calendar yet'}</div>}
+      {delErr && <div className={cn("text-xs font-bold px-3 py-2 rounded-xl border", dark ? "bg-rose-500/15 border-rose-500/30 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-700")}>{delErr}</div>}
+      {upcoming.length === 0 && !error && (
+        <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>
+          {th ? 'ยังไม่มีรายการที่กำลังจะมาถึง' : 'No upcoming items'}{admin ? (th ? ' — กด "+ เพิ่มรายการ" เพื่อเริ่มเพิ่ม' : ' — press "+ Add item" to start') : ''}
+        </div>
+      )}
+      {months.map((mk) => (
+        <div key={mk} className="flex flex-col gap-2">
+          <div className={cn("text-[11px] font-black uppercase tracking-[0.18em]", dark ? "text-slate-500" : "text-purple-400")}>{fmtEventMonth(mk, lang)}</div>
+          {upcoming.filter((e) => e.date.slice(0, 7) === mk).map((e) => renderItem(e, false))}
+        </div>
+      ))}
+      {past.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <button type="button" onClick={() => setShowPast(!showPast)} className={cn("self-start text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>
+            {showPast ? (th ? 'ซ่อนรายการที่ผ่านมาแล้ว' : 'Hide past items') : (th ? 'ดูรายการที่ผ่านมาแล้ว (' + past.length + ')' : 'Show past items (' + past.length + ')')}
+          </button>
+          {showPast && past.map((e) => renderItem(e, true))}
+        </div>
+      )}
+      {editing && <SchoolEventForm initial={editing === 'new' ? null : editing} theme={theme} lang={lang} user={user} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function TodayPanel({ info, dateStr, events, theme, lang, onEval, onAttend, onOpenCalendar, showCalendar, user, scheduleData }: { user: any; scheduleData: any; showCalendar: boolean; info: any; dateStr: string | null; events: SchoolEvent[]; theme: string; lang: string; onEval: () => void; onAttend: () => void; onOpenCalendar: () => void }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const today = ymdLocal();
+  const missing: any[] = Array.isArray(info?.missing) ? info.missing : [];
+  const recs = useMemo(() => parseScheduleRecs(scheduleData), [scheduleData]);
+  const nameOptions = useMemo(() => {
+    const fo: string[] = [];
+    const tt: string[] = [];
+    Array.from(new Set<string>(recs.map((r) => r.name))).forEach((n: string) => { (/[฀-๿]/.test(n) ? tt : fo).push(n); });
+    fo.sort();
+    tt.sort((a, b) => a.localeCompare(b, 'th'));
+    return { fo, tt };
+  }, [recs]);
+  const storeKey = 'workloop_my_teacher_' + String(user?.email || '').toLowerCase();
+  const [picked, setPicked] = useState<string>(() => { try { return localStorage.getItem(storeKey) || ''; } catch { return ''; } });
+  const [mode, setMode] = useState<string>('mine');
+  const tok = (s: string) => String(s || '').toLowerCase().replace(/\b(mr|mrs|ms|miss|dr)\b\.?/g, ' ').split(/[^a-z0-9]+/).filter((x) => x.length >= 3);
+  const thaiShortName = (n: string) => 'ครู' + n.replace(/^(นางสาว|น\.ส\.|นาย|นาง|ครู|ดร\.?|อาจารย์)\s*/, '').trim().split(/\s+/)[0];
+  const guessed = useMemo(() => {
+    const ems = tok(String(user?.email || '').split('@')[0]).concat(tok(String(user?.displayName || '')));
+    if (ems.length) {
+      const c = nameOptions.fo.filter((n) => tok(n).some((x) => ems.includes(x)));
+      if (c.length === 1) return c[0];
+    }
+    const dn = String(user?.displayName || '').trim();
+    if (/[฀-๿]/.test(dn)) {
+      const sn = thaiShortName(dn);
+      const c = nameOptions.tt.filter((n) => thaiShortName(n) === sn);
+      if (c.length === 1) return c[0];
+    }
+    return '';
+  }, [user, nameOptions]);
+  const validPicked = !!picked && (nameOptions.fo.includes(picked) || nameOptions.tt.includes(picked));
+  const me = validPicked ? picked : guessed;
+  const isGuess = !validPicked && !!guessed;
+  const onPick = (v: string) => {
+    setPicked(v);
+    try { if (v) localStorage.setItem(storeKey, v); else localStorage.removeItem(storeKey); } catch { /* storage unavailable */ }
+  };
+  const meThai = /[฀-๿]/.test(me);
+  const myShort = me && meThai ? thaiShortName(me) : '';
+  const nrm = (s: string) => String(s || '').toLowerCase().replace(/\b(mr|mrs|ms|miss|dr)\b\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const allItems: any[] = Array.isArray(info?.all) ? info.all : [];
+  const mine: any[] = !me ? [] : (allItems.map((x: any) => {
+    if (!meThai) return nrm(String(x.name)) === nrm(me) ? x : null;
+    const sl = (x.slots || []).filter((s: any) => String(s.co || '').split(',').map((z: string) => z.trim()).includes(myShort));
+    return sl.length ? { ...x, slots: sl } : null;
+  }).filter(Boolean) as any[]);
+  const mineDone = mine.filter((x: any) => x.done).length;
+  const showMine = !!me && mode === 'mine';
+
+  const total = typeof info?.total === 'number' ? info.total : undefined;
+  const upcoming = events.filter((e) => (e.endDate || e.date) >= today && daysFromTo(today, e.date) <= 14).slice(0, 6);
+  const card = cn("rounded-2xl border p-4 text-left", dark ? "bg-slate-900/60 border-white/5" : "bg-white/70 border-white/70 shadow-sm");
+  const head = cn("text-[11px] font-black uppercase tracking-[0.18em] mb-2", dark ? "text-slate-500" : "text-purple-400");
+  const btn = cn("flex-1 px-3 py-3 rounded-xl border text-sm font-black flex items-center justify-center gap-2", dark ? "bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700" : "bg-white border-purple-200 text-purple-800 hover:bg-purple-50");
+  return (
+    <div className="flex flex-col gap-4 text-left">
+      <h2 className={cn("text-xl sm:text-2xl font-black tracking-tight flex items-center gap-3", dark ? "text-slate-100" : "text-purple-900")}>
+        <span className={cn("w-9 h-9 rounded-2xl flex items-center justify-center shrink-0", dark ? "bg-sky-500/15 text-sky-300" : "bg-sky-50 text-sky-500")}><CheckCircle2 className="w-5 h-5" /></span>
+        <span>{th ? 'งานวันนี้' : 'Today'}{dateStr ? <span className={cn("block text-xs font-bold mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{fmtEventDate(dateStr, lang)}</span> : null}</span>
+      </h2>
+
+      {(nameOptions.fo.length > 0 || nameOptions.tt.length > 0) && (
+        <div className={card}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={cn("text-[11px] font-black uppercase tracking-[0.18em]", dark ? "text-slate-500" : "text-purple-400")}>{th ? 'ฉันคือ' : 'I am'}</span>
+            <select value={me} onChange={(e) => onPick(e.target.value)}
+              className={cn("flex-1 min-w-[160px] px-3 py-2 rounded-xl border text-sm font-bold outline-none", dark ? "bg-slate-950 border-slate-700 text-slate-100" : "bg-white border-purple-200 text-purple-950")}>
+              <option value="">{th ? '— เลือกชื่อของคุณ —' : '— choose your name —'}</option>
+              {nameOptions.fo.length > 0 && <optgroup label={th ? 'ครูต่างชาติ' : 'Foreign teachers'}>{nameOptions.fo.map((n) => <option key={n} value={n}>{n}</option>)}</optgroup>}
+              {nameOptions.tt.length > 0 && <optgroup label={th ? 'ครูไทย' : 'Thai teachers'}>{nameOptions.tt.map((n) => <option key={n} value={n}>{n}</option>)}</optgroup>}
+            </select>
+          </div>
+          {me && (
+            <div className="flex gap-1.5 mt-2">
+              <button type="button" onClick={() => setMode('mine')} className={cn("px-3 py-1.5 rounded-lg border text-xs font-bold", mode === 'mine' ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"))}>{th ? 'ของฉัน' : 'Mine'}</button>
+              <button type="button" onClick={() => setMode('all')} className={cn("px-3 py-1.5 rounded-lg border text-xs font-bold", mode === 'all' ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"))}>{th ? 'ทั้งกลุ่มสาระ' : 'Whole department'}</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showMine && (
+        <div className={card}>
+          <div className={head}>{meThai ? (th ? 'งานประเมินของคุณวันนี้' : 'Your evaluations today') : (th ? 'คาบสอนของคุณวันนี้' : 'Your classes today')}</div>
+          {!info ? (
+            <div className={cn("text-sm font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีข้อมูลตารางสอนของวันนี้' : 'No schedule data for this day yet'}</div>
+          ) : mine.length === 0 ? (
+            <div className={cn("text-sm font-bold", dark ? "text-slate-400" : "text-slate-500")}>{meThai ? (th ? 'วันนี้คุณไม่มีคาบที่ต้องประเมิน' : 'You have nothing to evaluate today') : (th ? 'วันนี้คุณไม่มีคาบสอน' : 'You have no classes today')}</div>
+          ) : (
+            <div className="flex flex-col">
+              <div className={cn("text-sm font-black mb-2", mineDone === mine.length ? (dark ? "text-emerald-300" : "text-emerald-600") : (dark ? "text-rose-300" : "text-rose-600"))}>
+                {meThai
+                  ? (th ? 'ต้องประเมิน ' + mine.length + ' คน · ประเมินแล้ว ' + mineDone : mine.length + ' to evaluate · ' + mineDone + ' done')
+                  : (mineDone === mine.length ? (th ? 'วันนี้ถูกประเมินแล้ว' : 'Already evaluated today') : (th ? 'วันนี้ยังไม่ถูกประเมิน' : 'Not yet evaluated today'))}
+              </div>
+              {mine.map((x: any, idx: number) => (
+                <div key={`${String(x.name)}-${idx}`} className={cn("py-2 border-t first:border-t-0 first:pt-0", dark ? "border-slate-800" : "border-purple-100")}>
+                  <div className="flex items-center gap-2">
+                    <span className={cn("font-black text-sm", dark ? "text-slate-100" : "text-purple-950")}>{String(x.name)}</span>
+                    <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black", x.done ? "bg-emerald-500 text-white" : "bg-rose-500 text-white")}>{x.done ? (th ? 'ประเมินแล้ว' : 'Done') : (th ? 'ยังไม่ได้ประเมิน' : 'Pending')}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {(x.slots || []).map((s: any, i: number) => (
+                      <span key={i} className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", dark ? "border-slate-700 bg-slate-900 text-slate-200" : "border-purple-200 bg-white text-purple-900")}>
+                        {(th ? 'คาบ ' : 'P') + s.p}{s.t ? ' · ' + s.t : ''}{s.c ? ' · ' + s.c : ''}{!meThai && s.co ? ' · ' + (th ? 'คู่กับ ' : 'with ') + s.co : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!showMine && (<div className={card}>
+        <div className={head}>{th ? 'การประเมินครูต่างชาติ' : 'Foreign teacher evaluations'}</div>
+        {!info ? (
+          <div className={cn("text-sm font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีข้อมูลตารางสอนของวันนี้' : 'No schedule data for this day yet'}</div>
+        ) : missing.length === 0 ? (
+          <div className={cn("text-sm font-black", dark ? "text-emerald-300" : "text-emerald-600")}>{th ? 'ประเมินครบแล้ว' : 'All evaluated'}{total !== undefined ? ' (' + total + '/' + total + ')' : ''}</div>
+        ) : (
+          <div className="flex flex-col">
+            <div className={cn("text-sm font-black mb-2", dark ? "text-rose-300" : "text-rose-600")}>{th ? 'ยังไม่ได้ประเมิน ' + missing.length + ' คน' : missing.length + ' not yet evaluated'}{total !== undefined ? (th ? ' (จากทั้งหมด ' + total + ')' : ' (of ' + total + ')') : ''}</div>
+            {missing.map((x: any, idx: number) => (
+              <div key={`${String(x.name)}-${idx}`} className={cn("py-2 border-t first:border-t-0 first:pt-0", dark ? "border-slate-800" : "border-purple-100")}>
+                <div className={cn("font-black text-sm", dark ? "text-slate-100" : "text-purple-950")}>{String(x.name)}</div>
+                <div className="flex flex-wrap gap-1 mt-1">
+                  {(x.slots || []).map((s: any, i: number) => (
+                    <span key={i} className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", dark ? "border-slate-700 bg-slate-900 text-slate-200" : "border-purple-200 bg-white text-purple-900")}>
+                      {(th ? 'คาบ ' : 'P') + s.p}{s.t ? ' · ' + s.t : ''}{s.c ? ' · ' + s.c : ''}{s.co ? ' · ' + (th ? 'คู่กับ ' : 'with ') + s.co : ''}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>)}
+
+      <div className="flex gap-2">
+        <button type="button" onClick={onEval} className={btn}><NotebookPen className="w-4 h-4 text-rose-500" />{th ? 'ฟอร์มประเมิน' : 'Eval Form'}</button>
+        <button type="button" onClick={onAttend} className={btn}><UserCheck className="w-4 h-4 text-emerald-500" />{th ? 'เช็คชื่อ' : 'Attendance'}</button>
+      </div>
+
+      {showCalendar && (<div className={card}>
+        <div className="flex items-center justify-between">
+          <div className={head}>{th ? 'กำหนดการใน 14 วันข้างหน้า' : 'Next 14 days'}</div>
+          <button type="button" onClick={onOpenCalendar} className={cn("text-xs font-bold -mt-2", dark ? "text-purple-300" : "text-purple-600")}>{th ? 'ดูทั้งหมด' : 'View all'}</button>
+        </div>
+        {upcoming.length === 0 ? (
+          <div className={cn("text-sm font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ไม่มีกำหนดการใน 14 วันนี้' : 'Nothing scheduled in the next 14 days'}</div>
+        ) : (
+          <div className="flex flex-col">
+            {upcoming.map((e) => {
+              const when = eventWhen(e, today, th);
+              const cat = EVENT_CATS[e.category] || EVENT_CATS.other;
+              return (
+                <div key={e.id} className={cn("py-2 border-t first:border-t-0 first:pt-0", dark ? "border-slate-800" : "border-purple-100")}>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={cn("font-black text-sm", dark ? "text-slate-100" : "text-purple-950")}>{e.title}</span>
+                    <span className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", dark ? cat.dark : cat.light)}>{th ? cat.th : cat.en}</span>
+                    <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black", when.urgent ? "bg-rose-500 text-white" : (dark ? "bg-slate-800 text-slate-300" : "bg-purple-100 text-purple-700"))}>{when.label}</span>
+                  </div>
+                  <div className={cn("text-[11px] font-bold mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{fmtEventRange(e, lang)}</div>
+                  <EventLinkChips links={e.links} dark={dark} />
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>)}
+    </div>
+  );
+}
+
+type AdminLink = { label: string; url: string };
+function cleanAdminLinks(links: AdminLink[]): { ok: boolean; list: AdminLink[] } {
+  const list = links.filter((l) => l.url.trim()).map((l) => ({ label: (l.label.trim() || l.url.trim()).slice(0, 60), url: l.url.trim() }));
+  return { ok: list.every((l) => /^https:\/\/\S+$/i.test(l.url)), list: list.slice(0, 5) };
+}
+function readAdminLinks(x: any): AdminLink[] | undefined {
+  return Array.isArray(x)
+    ? x.filter((l: any) => l && typeof l.label === 'string' && typeof l.url === 'string' && /^https:\/\/\S+$/i.test(l.url)).slice(0, 5).map((l: any) => ({ label: l.label.slice(0, 60), url: l.url }))
+    : undefined;
+}
+
+function AdminModal({ title, onClose, dark, children }: { title: string; onClose: () => void; dark: boolean; children: any }) {
+  return (
+    <div className="fixed inset-0 z-[9998] bg-black/40 flex items-center justify-center p-3" onClick={onClose}>
+      <div data-popup="true" onClick={(e) => e.stopPropagation()}
+        className={cn("w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border shadow-xl p-4 text-left", dark ? "bg-slate-900 border-slate-700 text-slate-100" : "bg-white border-purple-200 text-purple-950")}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-base font-black">{title}</h3>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg opacity-70 hover:opacity-100"><X className="w-4 h-4" /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function AdminLinksEditor({ links, setLinks, th, dark, inputCls, labelCls }: { links: AdminLink[]; setLinks: (l: AdminLink[]) => void; th: boolean; dark: boolean; inputCls: string; labelCls: string }) {
+  return (
+    <div>
+      <label className={labelCls}>{th ? 'ลิงก์ที่เกี่ยวข้อง (สูงสุด 5)' : 'Related links (max 5)'}</label>
+      <div className="flex flex-col gap-2">
+        {links.map((l, i) => (
+          <div key={i} className="flex flex-col gap-1 sm:flex-row sm:items-center">
+            <input className={cn(inputCls, "sm:w-2/5")} value={l.label} maxLength={60} placeholder={th ? 'ชื่อลิงก์' : 'Label'}
+              onChange={(e) => setLinks(links.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+            <input className={inputCls} value={l.url} placeholder="https://..."
+              onChange={(e) => setLinks(links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} />
+            <button type="button" onClick={() => setLinks(links.length > 1 ? links.filter((_, j) => j !== i) : [{ label: '', url: '' }])}
+              className={cn("px-2 py-1 rounded-lg text-xs font-bold shrink-0", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ลบ' : 'Remove'}</button>
+          </div>
+        ))}
+        {links.length < 5 && (
+          <button type="button" onClick={() => setLinks([...links, { label: '', url: '' }])}
+            className={cn("self-start px-2.5 py-1 rounded-lg border text-xs font-bold", dark ? "border-slate-700 text-purple-300 hover:bg-slate-800" : "border-purple-200 text-purple-600 hover:bg-purple-50")}>
+            + {th ? 'เพิ่มลิงก์' : 'Add link'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function adminFieldCls(dark: boolean) {
+  return {
+    inputCls: cn("w-full px-3 py-2 rounded-xl border text-sm font-medium outline-none", dark ? "bg-slate-950 border-slate-700 text-slate-100 focus:border-purple-400" : "bg-white border-purple-200 text-purple-950 focus:border-purple-500"),
+    labelCls: cn("block text-[11px] font-black uppercase tracking-wider mb-1", dark ? "text-slate-400" : "text-purple-500"),
+    card: cn("rounded-2xl border p-3 sm:p-4 text-left", dark ? "bg-slate-900/60 border-white/5" : "bg-white/70 border-white/70 shadow-sm"),
+    errCls: cn("text-xs font-bold px-3 py-2 rounded-xl border", dark ? "bg-rose-500/15 border-rose-500/30 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-700"),
+    primary: "px-4 py-2 rounded-xl text-sm font-black text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-60",
+    ghost: cn("px-3 py-2 rounded-xl text-sm font-bold", dark ? "text-slate-300 hover:bg-slate-800" : "text-slate-600 hover:bg-purple-50"),
+    outline: cn("px-3 py-2 rounded-xl border text-xs sm:text-sm font-black", dark ? "border-slate-700 text-slate-100 hover:bg-slate-800" : "border-purple-200 text-purple-800 hover:bg-purple-50"),
+  };
+}
+
+type ScheduleRec = { name: string; day: string; type: string; period: string; time: string; cls: string; room: string };
+function parseScheduleRecs(scheduleData: any): ScheduleRec[] {
+  const sv: any[][] | undefined = scheduleData?.values;
+  if (!sv || sv.length < 2) return [];
+  const sh = (sv[0] || []).map((h: any) => String(h || '').trim());
+  const nameI = sh.findIndex((h: string) => /ชื่อ-?สกุล|ชื่อครู|teacher|name/i.test(h));
+  const dayI = sh.findIndex((h: string) => /^(วัน|day)/i.test(h));
+  const typeI = sh.findIndex((h: string) => /ประเภท|type/i.test(h));
+  const periodI = sh.findIndex((h: string) => /คาบ|period/i.test(h));
+  const timeI = sh.findIndex((h: string) => /เวลา|time/i.test(h));
+  const classI = sh.findIndex((h: string) => /^(ชั้น|class)/i.test(h));
+  const roomI = sh.findIndex((h: string) => /^(ห้อง|room)/i.test(h));
+  if (nameI === -1 || dayI === -1) return [];
+  const out: ScheduleRec[] = [];
+  for (const r of sv.slice(1)) {
+    const name = String(r?.[nameI] ?? '').trim();
+    if (!name) continue;
+    out.push({
+      name,
+      day: String(r?.[dayI] ?? '').replace(/^วัน/, '').trim(),
+      type: typeI === -1 ? '' : String(r?.[typeI] ?? '').trim(),
+      period: periodI === -1 ? '' : String(r?.[periodI] ?? '').trim(),
+      time: timeI === -1 ? '' : String(r?.[timeI] ?? '').trim(),
+      cls: classI === -1 ? '' : String(r?.[classI] ?? '').trim(),
+      room: roomI === -1 ? '' : String(r?.[roomI] ?? '').trim(),
+    });
+  }
+  return out;
+}
+
+function AdminDocAssistant({ theme, lang }: { theme: string; lang: string }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const { inputCls, labelCls, card, errCls, primary, outline } = adminFieldCls(dark);
+  const kinds: { k: string; th: string; en: string }[] = [
+    { k: 'lesson', th: 'แผนการสอน', en: 'Lesson plan' },
+    { k: 'worksheet', th: 'ใบงาน', en: 'Worksheet' },
+    { k: 'test', th: 'แบบทดสอบ', en: 'Test' },
+    { k: 'rubric', th: 'เกณฑ์ให้คะแนน', en: 'Rubric' },
+  ];
+  const [kind, setKind] = useState<string>('lesson');
+  const [level, setLevel] = useState<string>('ม.4');
+  const [topic, setTopic] = useState<string>('');
+  const [minutes, setMinutes] = useState<string>('50');
+  const [notes, setNotes] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(false);
+  const [result, setResult] = useState<string>('');
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState<boolean>(false);
+
+  const generate = async () => {
+    setErr(null);
+    setCopied(false);
+    if (!topic.trim()) { setErr(th ? 'กรุณากรอกหัวข้อ' : 'Please enter a topic'); return; }
+    setLoading(true);
+    try {
+      const authHeaders = await getAuthHeaders();
+      const mins = parseInt(minutes, 10);
+      const response = await fetch('/api/doc-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ kind, level, topic: topic.trim(), minutes: Number.isFinite(mins) ? mins : undefined, notes: notes.trim() || undefined, lang }),
+      });
+      if (response.status === 401) { setErr(th ? 'เซสชันหมดอายุ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่' : 'Session expired. Please sign in again.'); return; }
+      if (response.status === 429) { setErr(th ? 'ใช้งานถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' : 'Too many requests. Please wait a moment.'); return; }
+      if (!response.ok) { setErr((th ? 'สร้างเอกสารไม่สำเร็จ (HTTP ' : 'Could not generate (HTTP ') + response.status + ')'); return; }
+      const data: any = await response.json();
+      setResult(String(data?.text || ''));
+      if (!data?.text) setErr(th ? 'AI ไม่ได้ส่งเนื้อหากลับมา ลองใหม่อีกครั้ง' : 'The AI returned nothing. Try again.');
+    } catch {
+      setErr(th ? 'เชื่อมต่อไม่ได้ กรุณาลองใหม่' : 'Connection failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(result); setCopied(true); } catch { setErr(th ? 'คัดลอกไม่สำเร็จ' : 'Copy failed'); }
+  };
+  const exportTxt = () => {
+    requestExport({
+      filename: kind + '-' + ymdLocal() + '.txt',
+      blob: new Blob([result], { type: 'text/plain;charset=utf-8' }),
+      title: th ? 'ส่งออกเอกสารที่ AI สร้าง' : 'Export AI-generated document',
+      previewText: result.slice(0, 4000),
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className={card}>
+        <div className="flex flex-col gap-3">
+          <div>
+            <label className={labelCls}>{th ? 'ประเภทเอกสาร' : 'Document type'}</label>
+            <div className="flex flex-wrap gap-1.5">
+              {kinds.map((x) => (
+                <button key={x.k} type="button" onClick={() => setKind(x.k)}
+                  className={cn("px-3 py-1.5 rounded-lg border text-xs font-bold", kind === x.k ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"))}>
+                  {th ? x.th : x.en}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className={labelCls}>{th ? 'ระดับชั้น' : 'Level'}</label>
+              <input className={inputCls} value={level} maxLength={60} onChange={(e) => setLevel(e.target.value)} />
+            </div>
+            <div>
+              <label className={labelCls}>{th ? 'เวลา (นาที)' : 'Minutes'}</label>
+              <input className={inputCls} inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))} />
+            </div>
+          </div>
+          <div>
+            <label className={labelCls}>{th ? 'หัวข้อ / เนื้อหา' : 'Topic'}</label>
+            <input className={inputCls} value={topic} maxLength={200} onChange={(e) => setTopic(e.target.value)} placeholder={th ? 'เช่น Present perfect tense' : 'e.g. Present perfect tense'} />
+          </div>
+          <div>
+            <label className={labelCls}>{th ? 'ความต้องการเพิ่มเติม' : 'Extra requests'}</label>
+            <textarea className={cn(inputCls, "min-h-[70px]")} value={notes} maxLength={2000} onChange={(e) => setNotes(e.target.value)} placeholder={th ? 'เช่น เน้นกิจกรรมคู่ มีเกม 5 นาที (อย่าใส่ชื่อ/ข้อมูลส่วนตัวของนักเรียน)' : 'e.g. pair work, a 5-minute game (do not include student names or personal data)'} />
+          </div>
+          {err && <div className={errCls}>{err}</div>}
+          <div>
+            <button type="button" disabled={loading} onClick={generate} className={primary}>{loading ? (th ? 'กำลังสร้าง…' : 'Generating…') : (th ? 'สร้างเอกสาร' : 'Generate')}</button>
+          </div>
+        </div>
+      </div>
+      {result && (
+        <div className={card}>
+          <div className="flex flex-wrap gap-2 mb-3">
+            <button type="button" onClick={copy} className={outline}>{copied ? (th ? 'คัดลอกแล้ว' : 'Copied') : (th ? 'คัดลอก' : 'Copy')}</button>
+            <button type="button" onClick={exportTxt} className={outline}>{th ? 'ส่งออกเป็นไฟล์ .txt' : 'Export .txt'}</button>
+          </div>
+          <div className={cn("text-sm break-words [&_h1]:text-lg [&_h1]:font-black [&_h1]:mt-3 [&_h2]:text-base [&_h2]:font-black [&_h2]:mt-3 [&_h3]:font-bold [&_h3]:mt-2 [&_p]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_table]:w-full [&_table]:my-2 [&_th]:border [&_td]:border [&_th]:px-2 [&_td]:px-2 [&_th]:py-1 [&_td]:py-1 [&_th]:text-left overflow-x-auto", dark ? "text-slate-200 [&_th]:border-slate-700 [&_td]:border-slate-700" : "text-slate-700 [&_th]:border-purple-200 [&_td]:border-purple-200")}>
+            <Markdown>{result}</Markdown>
+          </div>
+          <div className={cn("text-[11px] font-bold mt-3", dark ? "text-slate-500" : "text-slate-400")}>{th ? 'เอกสารจาก AI ควรตรวจทานก่อนนำไปใช้เสมอ' : 'Always review AI-generated material before use.'}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type LibItem = { id: string; title: string; category: string; level: string; tags: string; note?: string; links?: AdminLink[] };
+const LIB_CATS: { k: string; th: string; en: string }[] = [
+  { k: 'lesson', th: 'แผนการสอน', en: 'Lesson plan' },
+  { k: 'worksheet', th: 'ใบงาน', en: 'Worksheet' },
+  { k: 'exam', th: 'ข้อสอบ', en: 'Exam' },
+  { k: 'media', th: 'สื่อการสอน', en: 'Teaching media' },
+  { k: 'other', th: 'อื่น ๆ', en: 'Other' },
+  { k: 'form', th: 'แบบฟอร์มโรงเรียน', en: 'School form' },
+];
+const LIB_LEVELS = ['ทุกระดับ', 'ม.1', 'ม.2', 'ม.3', 'ม.4', 'ม.5', 'ม.6'];
+
+function AdminDocLibrary({ theme, lang, user, fixedCat }: { theme: string; lang: string; user: any; fixedCat?: string }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const { inputCls, labelCls, card, errCls, primary, ghost } = adminFieldCls(dark);
+  const [items, setItems] = useState<LibItem[]>([]);
+  const [loadErr, setLoadErr] = useState<boolean>(false);
+  const [q, setQ] = useState<string>('');
+  const [fCat, setFCat] = useState<string>('all');
+  const [fLevel, setFLevel] = useState<string>('all');
+  const [editing, setEditing] = useState<LibItem | 'new' | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [delErr, setDelErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const unsub = onSnapshot(collection(db, 'doc_library'), (snap) => {
+        const list: LibItem[] = [];
+        snap.forEach((d) => {
+          const x: any = d.data();
+          if (typeof x.title !== 'string') return;
+          list.push({
+            id: d.id,
+            title: x.title,
+            category: LIB_CATS.some((c) => c.k === x.category) ? x.category : 'other',
+            level: typeof x.level === 'string' ? x.level : 'ทุกระดับ',
+            tags: typeof x.tags === 'string' ? x.tags : '',
+            note: typeof x.note === 'string' ? x.note : undefined,
+            links: readAdminLinks(x.links),
+          });
+        });
+        list.sort((a, b) => a.title.localeCompare(b.title, 'th'));
+        setItems(list);
+        setLoadErr(false);
+      }, () => setLoadErr(true));
+      return () => unsub();
+    } catch { setLoadErr(true); }
+  }, []);
+
+  const shown = items.filter((x) => {
+    if (fixedCat ? x.category !== fixedCat : x.category === 'form') return false;
+    if (!fixedCat && fCat !== 'all' && x.category !== fCat) return false;
+    if (fLevel !== 'all' && x.level !== fLevel) return false;
+    const s = q.trim().toLowerCase();
+    if (!s) return true;
+    return (x.title + ' ' + x.tags + ' ' + (x.note || '')).toLowerCase().includes(s);
+  });
+
+  const remove = async (id: string) => {
+    setDelErr(null);
+    try { await deleteDoc(doc(db, 'doc_library', id)); setConfirmId(null); }
+    catch { setDelErr(th ? 'ลบไม่สำเร็จ (ตรวจสอบสิทธิ์ Firestore)' : 'Delete failed (check Firestore rules)'); }
+  };
+
+  const chip = (active: boolean) => cn("px-2.5 py-1 rounded-lg border text-xs font-bold", active ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"));
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={th ? 'ค้นหาชื่อ / หัวข้อ / แท็ก' : 'Search title / tags'} />
+        <button type="button" onClick={() => setEditing('new')} className={cn(primary, "shrink-0")}>+ {th ? 'เพิ่ม' : 'Add'}</button>
+      </div>
+      <div className={cn("flex flex-wrap gap-1.5", fixedCat && "hidden")}>
+        <button type="button" className={chip(fCat === 'all')} onClick={() => setFCat('all')}>{th ? 'ทุกประเภท' : 'All types'}</button>
+        {LIB_CATS.filter((c) => c.k !== 'form').map((c) => <button key={c.k} type="button" className={chip(fCat === c.k)} onClick={() => setFCat(c.k)}>{th ? c.th : c.en}</button>)}
+      </div>
+      <div className={cn("flex flex-wrap gap-1.5", fixedCat && "hidden")}>
+        <button type="button" className={chip(fLevel === 'all')} onClick={() => setFLevel('all')}>{th ? 'ทุกชั้น' : 'All levels'}</button>
+        {LIB_LEVELS.map((l) => <button key={l} type="button" className={chip(fLevel === l)} onClick={() => setFLevel(l)}>{l}</button>)}
+      </div>
+      {loadErr && <div className={errCls}>{th ? 'ยังโหลดคลังเอกสารไม่ได้' : 'Could not load the library yet'}</div>}
+      {delErr && <div className={errCls}>{delErr}</div>}
+      {shown.length === 0 && !loadErr && <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>{fixedCat ? (th ? 'ยังไม่มีแบบฟอร์ม กด "+ เพิ่ม" เพื่อวางลิงก์แบบฟอร์มของโรงเรียน' : 'No forms yet. Press "+ Add" to add the school forms.') : items.length === 0 ? (th ? 'ยังไม่มีเอกสารในคลัง กด "+ เพิ่ม" เพื่อเริ่ม' : 'The library is empty. Press "+ Add" to start.') : (th ? 'ไม่พบรายการที่ตรงกับตัวกรอง' : 'Nothing matches the filters')}</div>}
+      {shown.map((x) => {
+        const cat = LIB_CATS.find((c) => c.k === x.category) || LIB_CATS[4];
+        return (
+          <div key={x.id} className={card}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={cn("font-black text-sm break-words", dark ? "text-slate-100" : "text-purple-950")}>{x.title}</span>
+              <span className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700")}>{th ? cat.th : cat.en}</span>
+              <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black", dark ? "bg-slate-800 text-slate-300" : "bg-purple-100 text-purple-700")}>{x.level}</span>
+            </div>
+            {x.tags && <div className={cn("text-[11px] font-bold mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{x.tags}</div>}
+            {x.note && <div className={cn("text-xs mt-1.5 whitespace-pre-line break-words", dark ? "text-slate-300" : "text-slate-600")}>{x.note}</div>}
+            <EventLinkChips links={x.links} dark={dark} />
+            <div className="flex items-center gap-2 mt-2">
+              <button type="button" onClick={() => setEditing(x)} className={cn("text-xs font-bold", dark ? "text-purple-300" : "text-purple-600")}>{th ? 'แก้ไข' : 'Edit'}</button>
+              {confirmId === x.id ? (
+                <>
+                  <button type="button" onClick={() => remove(x.id)} className="text-xs font-black text-rose-500">{th ? 'ยืนยันลบ' : 'Confirm delete'}</button>
+                  <button type="button" onClick={() => setConfirmId(null)} className={cn("text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+                </>
+              ) : (
+                <button type="button" onClick={() => { setDelErr(null); setConfirmId(x.id); }} className={cn("text-xs font-bold", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ลบ' : 'Delete'}</button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {editing && <AdminLibraryForm initial={editing === 'new' ? null : editing} dark={dark} th={th} user={user} onClose={() => setEditing(null)} ghost={ghost} fixedCat={fixedCat} />}
+    </div>
+  );
+}
+
+function AdminLibraryForm({ initial, dark, th, user, onClose, ghost, fixedCat }: { initial: LibItem | null; dark: boolean; th: boolean; user: any; onClose: () => void; ghost: string; fixedCat?: string }) {
+  const { inputCls, labelCls, errCls, primary } = adminFieldCls(dark);
+  const [title, setTitle] = useState<string>(initial?.title || '');
+  const [category, setCategory] = useState<string>(initial?.category || fixedCat || 'lesson');
+  const [level, setLevel] = useState<string>(initial?.level || 'ทุกระดับ');
+  const [tags, setTags] = useState<string>(initial?.tags || '');
+  const [note, setNote] = useState<string>(initial?.note || '');
+  const [links, setLinks] = useState<AdminLink[]>(initial?.links && initial.links.length ? initial.links.map((l) => ({ ...l })) : [{ label: '', url: '' }]);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    setErr(null);
+    if (!title.trim()) { setErr(th ? 'กรุณากรอกชื่อเอกสาร' : 'Please enter a title'); return; }
+    const cl = cleanAdminLinks(links);
+    if (!cl.ok) { setErr(th ? 'ลิงก์ต้องขึ้นต้นด้วย https:// และไม่มีช่องว่าง' : 'Links must start with https:// and contain no spaces'); return; }
+    const payload: any = { title: title.trim().slice(0, 150), category, level, tags: tags.trim().slice(0, 200), updatedBy: user?.uid || '', updatedAt: serverTimestamp() };
+    if (note.trim()) payload.note = note.trim().slice(0, 1000);
+    if (cl.list.length) payload.links = cl.list;
+    setBusy(true);
+    try {
+      if (initial) await setDoc(doc(db, 'doc_library', initial.id), payload);
+      else await addDoc(collection(db, 'doc_library'), payload);
+      onClose();
+    } catch {
+      setBusy(false);
+      setErr(th ? 'บันทึกไม่สำเร็จ (อาจยังไม่ได้ตั้งสิทธิ์ Firestore)' : 'Save failed (Firestore rules may not be set yet)');
+    }
+  };
+  return (
+    <AdminModal title={initial ? (th ? 'แก้ไขเอกสาร' : 'Edit document') : (th ? 'เพิ่มเอกสาร' : 'Add document')} onClose={onClose} dark={dark}>
+      <div className="flex flex-col gap-3">
+        <div><label className={labelCls}>{fixedCat ? (th ? 'ชื่อแบบฟอร์ม' : 'Form name') : (th ? 'ชื่อเอกสาร' : 'Title')}</label><input className={inputCls} value={title} maxLength={150} onChange={(e) => setTitle(e.target.value)} /></div>
+        <div className={fixedCat ? "hidden" : ""}>
+          <label className={labelCls}>{th ? 'ประเภท' : 'Type'}</label>
+          <div className="flex flex-wrap gap-1.5">
+            {LIB_CATS.filter((c) => c.k !== 'form').map((c) => (
+              <button key={c.k} type="button" onClick={() => setCategory(c.k)} className={cn("px-2.5 py-1 rounded-lg border text-xs font-bold", category === c.k ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"))}>{th ? c.th : c.en}</button>
+            ))}
+          </div>
+        </div>
+        <div className={fixedCat ? "hidden" : ""}>
+          <label className={labelCls}>{th ? 'ระดับชั้น' : 'Level'}</label>
+          <div className="flex flex-wrap gap-1.5">
+            {LIB_LEVELS.map((l) => (
+              <button key={l} type="button" onClick={() => setLevel(l)} className={cn("px-2.5 py-1 rounded-lg border text-xs font-bold", level === l ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"))}>{l}</button>
+            ))}
+          </div>
+        </div>
+        <div><label className={labelCls}>{th ? 'หัวข้อ / แท็ก (คั่นด้วยจุลภาค)' : 'Topics / tags (comma separated)'}</label><input className={inputCls} value={tags} maxLength={200} onChange={(e) => setTags(e.target.value)} placeholder="grammar, tense, reading" /></div>
+        <div><label className={labelCls}>{th ? 'บันทึกช่วยจำ' : 'Notes'}</label><textarea className={cn(inputCls, "min-h-[60px]")} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></div>
+        <AdminLinksEditor links={links} setLinks={setLinks} th={th} dark={dark} inputCls={inputCls} labelCls={labelCls} />
+        {err && <div className={errCls}>{err}</div>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className={ghost}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+          <button type="button" disabled={busy} onClick={save} className={primary}>{busy ? (th ? 'กำลังบันทึก…' : 'Saving…') : (th ? 'บันทึก' : 'Save')}</button>
+        </div>
+      </div>
+    </AdminModal>
+  );
+}
+
+function AdminEvalSummary({ teacherData, normalizeDate, semesterLabelText, theme, lang }: { teacherData: any; normalizeDate: (s: string) => string; semesterLabelText: string; theme: string; lang: string }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const { inputCls, labelCls, card, outline } = adminFieldCls(dark);
+  const [from, setFrom] = useState<string>('');
+  const [to, setTo] = useState<string>('');
+  const vals: any[][] | undefined = teacherData?.values;
+  const info = useMemo(() => {
+    if (!vals || vals.length < 2) return null;
+    const headers = (vals[0] || []).map((h: any) => String(h || '').trim());
+    let nameI = headers.findIndex((h: string) => /ต่างชาติ|foreign/i.test(h));
+    if (nameI === -1) nameI = headers.findIndex((h: string) => /teacher|ครู/i.test(h));
+    const dateI = headers.findIndex((h: string) => /timestamp|date|วันที่/i.test(h));
+    const aspectIs = [5, 6, 7, 8, 9].filter((i) => i < headers.length);
+    return { headers, nameI, dateI, aspectIs };
+  }, [vals]);
+
+  const table = useMemo(() => {
+    if (!vals || !info || info.nameI === -1) return null;
+    const map = new Map<string, { n: number; last: string; sums: number[]; cnts: number[] }>();
+    for (const r of vals.slice(1)) {
+      const name = String(r?.[info.nameI] ?? '').trim();
+      if (!name) continue;
+      const d = info.dateI === -1 ? '' : normalizeDate(String(r?.[info.dateI] ?? ''));
+      if (from && d && d < from) continue;
+      if (to && d && d > to) continue;
+      const cur = map.get(name) || { n: 0, last: '', sums: info.aspectIs.map(() => 0), cnts: info.aspectIs.map(() => 0) };
+      cur.n += 1;
+      if (d && d > cur.last) cur.last = d;
+      info.aspectIs.forEach((ai, k) => {
+        const v = parseFloat(String(r?.[ai] ?? '').replace(',', '.'));
+        if (Number.isFinite(v)) { cur.sums[k] += v; cur.cnts[k] += 1; }
+      });
+      map.set(name, cur);
+    }
+    const head: string[] = [th ? 'ลำดับ' : 'No.', th ? 'ครูต่างชาติ' : 'Foreign teacher', th ? 'จำนวนครั้งที่ประเมิน' : 'Evaluations', th ? 'วันที่ล่าสุด' : 'Latest date'];
+    info.aspectIs.forEach((ai) => head.push((th ? 'เฉลี่ย: ' : 'Avg: ') + info.headers[ai]));
+    head.push(th ? 'เฉลี่ยรวม' : 'Overall avg');
+    const rowsOut: any[][] = [head];
+    Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0])).forEach(([name, v], idx) => {
+      const avgs = v.sums.map((s, k) => (v.cnts[k] ? s / v.cnts[k] : NaN));
+      const good = avgs.filter((x) => Number.isFinite(x));
+      const overall = good.length ? good.reduce((a, b) => a + b, 0) / good.length : NaN;
+      rowsOut.push([idx + 1, name, v.n, v.last ? fmtEventDate(v.last, lang) : '-', ...avgs.map((x) => (Number.isFinite(x) ? x.toFixed(2) : '-')), Number.isFinite(overall) ? overall.toFixed(2) : '-']);
+    });
+    return rowsOut;
+  }, [vals, info, from, to, normalizeDate, lang, th]);
+
+  const period = from || to ? (from ? fmtEventDate(from, lang) : '…') + ' – ' + (to ? fmtEventDate(to, lang) : '…') : '';
+  const subtitle = [semesterLabelText, period].filter(Boolean).join('  ·  ');
+  const title = th ? 'สรุปผลการประเมินครูต่างชาติ' : 'Foreign teacher evaluation summary';
+  const doExport = async (type: 'pdf' | 'xlsx' | 'csv') => {
+    if (!table || table.length < 2) return;
+    try {
+      const base = 'eval-summary-' + ymdLocal();
+      if (type === 'pdf') {
+        const blob = await rowsToPdfBlob(table, { title, subtitle });
+        requestExport({ filename: base + '.pdf', blob, title, previewRows: table, note: subtitle });
+      } else if (type === 'xlsx') {
+        requestExport({ filename: base + '.xlsx', blob: rowsToXlsxBlob(table, 'Summary'), title, previewRows: table, note: subtitle });
+      } else {
+        requestExport({ filename: base + '.csv', blob: rowsToCsvBlob(table), title, previewRows: table, note: subtitle });
+      }
+    } catch (e: any) {
+      reportExportError(String(e?.message || e));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className={card}>
+        <div className="grid grid-cols-2 gap-2">
+          <div><label className={labelCls}>{th ? 'ตั้งแต่วันที่ (ไม่บังคับ)' : 'From (optional)'}</label><input type="date" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} /></div>
+          <div><label className={labelCls}>{th ? 'ถึงวันที่ (ไม่บังคับ)' : 'To (optional)'}</label><input type="date" className={inputCls} value={to} min={from} onChange={(e) => setTo(e.target.value)} /></div>
+        </div>
+        <div className={cn("text-[11px] font-bold mt-2", dark ? "text-slate-500" : "text-slate-400")}>
+          {semesterLabelText}{info && info.nameI !== -1 ? (th ? ' · ใช้คอลัมน์ชื่อ: "' : ' · name column: "') + info.headers[info.nameI] + '"' : ''}
+        </div>
+      </div>
+      {!table ? (
+        <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีข้อมูลการประเมินของภาคเรียนนี้ (หรือหาคอลัมน์ชื่อครูไม่เจอ)' : 'No evaluation data for this semester (or the name column was not found)'}</div>
+      ) : table.length < 2 ? (
+        <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ไม่มีข้อมูลในช่วงที่เลือก' : 'No data in the selected range'}</div>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => doExport('pdf')} className={outline}>{th ? 'ส่งออก PDF' : 'Export PDF'}</button>
+            <button type="button" onClick={() => doExport('xlsx')} className={outline}>Excel</button>
+            <button type="button" onClick={() => doExport('csv')} className={outline}>CSV</button>
+          </div>
+          <div className={cn(card, "overflow-x-auto")}>
+            <table className="w-full text-xs">
+              <thead>
+                <tr>{table[0].map((h: any, i: number) => <th key={i} className={cn("text-left px-2 py-1.5 font-black whitespace-nowrap", dark ? "text-slate-300" : "text-purple-700")}>{String(h)}</th>)}</tr>
+              </thead>
+              <tbody>
+                {table.slice(1).map((r, i) => (
+                  <tr key={i} className={cn("border-t", dark ? "border-slate-800 text-slate-200" : "border-purple-100 text-slate-700")}>
+                    {r.map((c: any, j: number) => <td key={j} className="px-2 py-1.5 whitespace-nowrap">{String(c)}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className={cn("text-[11px] font-bold", dark ? "text-slate-500" : "text-slate-400")}>{th ? 'รูปแบบทั่วไป — ถ้าโรงเรียนมีแบบฟอร์มเฉพาะ (เช่น แฟ้ม PA) ส่งตัวอย่างมาเพื่อปรับให้ตรง' : 'Generic layout — send the school template (e.g. PA file) to match it.'}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function AdminHours({ scheduleData, theme, lang }: { scheduleData: any; theme: string; lang: string }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const { inputCls, labelCls, card, outline } = adminFieldCls(dark);
+  const [minutes, setMinutes] = useState<string>('50');
+  const [group, setGroup] = useState<string>('all');
+  const [q, setQ] = useState<string>('');
+  const recs = useMemo(() => parseScheduleRecs(scheduleData), [scheduleData]);
+  const DAYS = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์'];
+  const mins = Math.max(1, parseInt(minutes, 10) || 50);
+  const table = useMemo(() => {
+    const map = new Map<string, { isThai: boolean; slots: Set<string>; perDay: number[]; other: number }>();
+    for (const r of recs) {
+      const cur = map.get(r.name) || { isThai: /[฀-๿]/.test(r.name), slots: new Set<string>(), perDay: [0, 0, 0, 0, 0], other: 0 };
+      if (!r.type || r.type === 'สอน') {
+        const key = r.day + '|' + r.period + '|' + r.cls;
+        if (!cur.slots.has(key)) {
+          cur.slots.add(key);
+          const di = DAYS.findIndex((d) => r.day.startsWith(d));
+          if (di !== -1) cur.perDay[di] += 1;
+        }
+      } else {
+        cur.other += 1;
+      }
+      map.set(r.name, cur);
+    }
+    const head: string[] = [th ? 'ลำดับ' : 'No.', th ? 'ชื่อครู' : 'Teacher', th ? 'กลุ่ม' : 'Group', ...DAYS.map((d) => (th ? d : d)), th ? 'รวมคาบสอน/สัปดาห์' : 'Periods/week', th ? 'ชั่วโมง/สัปดาห์' : 'Hours/week', th ? 'งานอื่นในตาราง (รายการ)' : 'Other duties'];
+    const out: any[][] = [head];
+    let idx = 0;
+    Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0], 'th')).forEach(([name, v]) => {
+      if (group === 'thai' && !v.isThai) return;
+      if (group === 'foreign' && v.isThai) return;
+      if (q.trim() && !name.toLowerCase().includes(q.trim().toLowerCase())) return;
+      idx += 1;
+      const total = v.perDay.reduce((a, b) => a + b, 0);
+      out.push([idx, name, v.isThai ? (th ? 'ครูไทย' : 'Thai') : (th ? 'ต่างชาติ' : 'Foreign'), ...v.perDay, total, Math.round((total * mins / 60) * 10) / 10, v.other]);
+    });
+    return out;
+  }, [recs, group, q, mins, th]);
+
+  const title = th ? 'สรุปชั่วโมงสอนและภาระงานตามตารางสอน' : 'Teaching hours and workload from the timetable';
+  const doExport = (type: 'xlsx' | 'csv' | 'pdf') => {
+    if (table.length < 2) return;
+    const sub = (th ? 'คาบละ ' : 'Period = ') + mins + (th ? ' นาที' : ' min');
+    (async () => {
+      try {
+        const base = 'teaching-hours-' + ymdLocal();
+        if (type === 'pdf') requestExport({ filename: base + '.pdf', blob: await rowsToPdfBlob(table, { title, subtitle: sub }), title, previewRows: table, note: sub });
+        else if (type === 'xlsx') requestExport({ filename: base + '.xlsx', blob: rowsToXlsxBlob(table, 'Hours'), title, previewRows: table, note: sub });
+        else requestExport({ filename: base + '.csv', blob: rowsToCsvBlob(table), title, previewRows: table, note: sub });
+      } catch (e: any) { reportExportError(String(e?.message || e)); }
+    })();
+  };
+
+  const chip = (active: boolean) => cn("px-2.5 py-1 rounded-lg border text-xs font-bold", active ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"));
+  return (
+    <div className="flex flex-col gap-3">
+      <div className={card}>
+        <div className="grid grid-cols-2 gap-2">
+          <div><label className={labelCls}>{th ? 'ค้นหาชื่อครู' : 'Search teacher'}</label><input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          <div><label className={labelCls}>{th ? 'นาทีต่อคาบ' : 'Minutes per period'}</label><input className={inputCls} inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))} /></div>
+        </div>
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          <button type="button" className={chip(group === 'all')} onClick={() => setGroup('all')}>{th ? 'ทั้งหมด' : 'All'}</button>
+          <button type="button" className={chip(group === 'thai')} onClick={() => setGroup('thai')}>{th ? 'ครูไทย' : 'Thai'}</button>
+          <button type="button" className={chip(group === 'foreign')} onClick={() => setGroup('foreign')}>{th ? 'ครูต่างชาติ' : 'Foreign'}</button>
+        </div>
+      </div>
+      {recs.length === 0 ? (
+        <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีข้อมูลตารางสอนของภาคเรียนนี้' : 'No timetable data for this semester'}</div>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => doExport('pdf')} className={outline}>{th ? 'ส่งออก PDF' : 'Export PDF'}</button>
+            <button type="button" onClick={() => doExport('xlsx')} className={outline}>Excel</button>
+            <button type="button" onClick={() => doExport('csv')} className={outline}>CSV</button>
+          </div>
+          <div className={cn(card, "overflow-x-auto")}>
+            <table className="w-full text-xs">
+              <thead><tr>{table[0].map((h: any, i: number) => <th key={i} className={cn("text-left px-2 py-1.5 font-black whitespace-nowrap", dark ? "text-slate-300" : "text-purple-700")}>{String(h)}</th>)}</tr></thead>
+              <tbody>
+                {table.slice(1).map((r, i) => (
+                  <tr key={i} className={cn("border-t", dark ? "border-slate-800 text-slate-200" : "border-purple-100 text-slate-700")}>
+                    {r.map((c: any, j: number) => <td key={j} className="px-2 py-1.5 whitespace-nowrap">{String(c)}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className={cn("text-[11px] font-bold", dark ? "text-slate-500" : "text-slate-400")}>{th ? 'นับเฉพาะรายการประเภท "สอน" (ไม่นับซ้ำวัน/คาบ/ห้องเดียวกัน) ส่วนประเภทอื่นรวมไว้ในคอลัมน์ "งานอื่นในตาราง"' : 'Only "สอน" rows are counted (duplicates of the same day/period/class are ignored); other types are listed under "Other duties".'}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+type SubItem = { id: string; date: string; period: string; room: string; absent: string; sub: string; reason: string; note?: string; links?: AdminLink[] };
+
+function AdminSubLog({ scheduleData, theme, lang, user }: { scheduleData: any; theme: string; lang: string; user: any }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const { inputCls, labelCls, card, errCls, primary, ghost, outline } = adminFieldCls(dark);
+  const [items, setItems] = useState<SubItem[]>([]);
+  const [loadErr, setLoadErr] = useState<boolean>(false);
+  const [month, setMonth] = useState<string>(ymdLocal().slice(0, 7));
+  const [editing, setEditing] = useState<SubItem | 'new' | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const names = useMemo(() => Array.from(new Set(parseScheduleRecs(scheduleData).map((r) => r.name))).sort((a, b) => a.localeCompare(b, 'th')), [scheduleData]);
+
+  useEffect(() => {
+    try {
+      const unsub = onSnapshot(collection(db, 'sub_log'), (snap) => {
+        const list: SubItem[] = [];
+        snap.forEach((d) => {
+          const x: any = d.data();
+          if (typeof x.date !== 'string' || !EVENT_YMD_RE.test(x.date)) return;
+          list.push({
+            id: d.id, date: x.date,
+            period: typeof x.period === 'string' ? x.period : '',
+            room: typeof x.room === 'string' ? x.room : '',
+            absent: typeof x.absent === 'string' ? x.absent : '',
+            sub: typeof x.sub === 'string' ? x.sub : '',
+            reason: typeof x.reason === 'string' ? x.reason : '',
+            note: typeof x.note === 'string' ? x.note : undefined,
+            links: readAdminLinks(x.links),
+          });
+        });
+        list.sort((a, b) => b.date.localeCompare(a.date));
+        setItems(list);
+        setLoadErr(false);
+      }, () => setLoadErr(true));
+      return () => unsub();
+    } catch { setLoadErr(true); }
+  }, []);
+
+  const inMonth = items.filter((x) => !month || x.date.slice(0, 7) === month);
+  const byTeacher = useMemo(() => {
+    const m = new Map<string, { gave: number; away: number }>();
+    inMonth.forEach((x) => {
+      if (x.sub) { const c = m.get(x.sub) || { gave: 0, away: 0 }; c.gave += 1; m.set(x.sub, c); }
+      if (x.absent) { const c = m.get(x.absent) || { gave: 0, away: 0 }; c.away += 1; m.set(x.absent, c); }
+    });
+    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0], 'th'));
+  }, [inMonth]);
+
+  const remove = async (id: string) => {
+    setDelErr(null);
+    try { await deleteDoc(doc(db, 'sub_log', id)); setConfirmId(null); }
+    catch { setDelErr(th ? 'ลบไม่สำเร็จ (ตรวจสอบสิทธิ์ Firestore)' : 'Delete failed (check Firestore rules)'); }
+  };
+
+  const doExport = (type: 'xlsx' | 'csv') => {
+    if (inMonth.length === 0) return;
+    const head = [th ? 'วันที่' : 'Date', th ? 'คาบ' : 'Period', th ? 'ห้อง' : 'Class', th ? 'ครูที่ไม่อยู่' : 'Absent teacher', th ? 'ครูสอนแทน' : 'Substitute', th ? 'เหตุผล' : 'Reason', th ? 'หมายเหตุ' : 'Note'];
+    const rowsOut: any[][] = [head, ...inMonth.slice().sort((a, b) => a.date.localeCompare(b.date)).map((x) => [x.date, x.period, x.room, x.absent, x.sub, x.reason, x.note || ''])];
+    const title = th ? 'บันทึกการสอนแทน/แลกคาบ' : 'Substitution log';
+    const base = 'sub-log-' + (month || ymdLocal());
+    if (type === 'xlsx') requestExport({ filename: base + '.xlsx', blob: rowsToXlsxBlob(rowsOut, 'SubLog'), title, previewRows: rowsOut, note: month });
+    else requestExport({ filename: base + '.csv', blob: rowsToCsvBlob(rowsOut), title, previewRows: rowsOut, note: month });
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-end gap-2">
+        <div className="flex-1">
+          <label className={labelCls}>{th ? 'เดือน' : 'Month'}</label>
+          <input type="month" className={inputCls} value={month} onChange={(e) => setMonth(e.target.value)} />
+        </div>
+        <button type="button" onClick={() => setEditing('new')} className={cn(primary, "shrink-0")}>+ {th ? 'บันทึกการสอนแทน' : 'Add record'}</button>
+      </div>
+      {loadErr && <div className={errCls}>{th ? 'ยังโหลดบันทึกไม่ได้' : 'Could not load the log yet'}</div>}
+      {delErr && <div className={errCls}>{delErr}</div>}
+      {byTeacher.length > 0 && (
+        <div className={card}>
+          <div className={cn("text-[11px] font-black uppercase tracking-[0.18em] mb-2", dark ? "text-slate-500" : "text-purple-400")}>{th ? 'สรุปรายเดือน' : 'Monthly summary'}</div>
+          <table className="w-full text-xs">
+            <thead><tr><th className="text-left px-2 py-1 font-black">{th ? 'ครู' : 'Teacher'}</th><th className="text-left px-2 py-1 font-black">{th ? 'สอนแทน (คาบ)' : 'Covered'}</th><th className="text-left px-2 py-1 font-black">{th ? 'ถูกสอนแทน (คาบ)' : 'Was covered'}</th></tr></thead>
+            <tbody>{byTeacher.map(([n, v]) => <tr key={n} className={cn("border-t", dark ? "border-slate-800" : "border-purple-100")}><td className="px-2 py-1">{n}</td><td className="px-2 py-1">{v.gave}</td><td className="px-2 py-1">{v.away}</td></tr>)}</tbody>
+          </table>
+        </div>
+      )}
+      {inMonth.length > 0 && (
+        <div className="flex gap-2">
+          <button type="button" onClick={() => doExport('xlsx')} className={outline}>Excel</button>
+          <button type="button" onClick={() => doExport('csv')} className={outline}>CSV</button>
+        </div>
+      )}
+      {inMonth.length === 0 && !loadErr && <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีบันทึกในเดือนนี้' : 'No records this month'}</div>}
+      {inMonth.map((x) => (
+        <div key={x.id} className={card}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={cn("font-black text-sm", dark ? "text-slate-100" : "text-purple-950")}>{fmtEventDate(x.date, lang)}</span>
+            {x.period && <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black", dark ? "bg-slate-800 text-slate-300" : "bg-purple-100 text-purple-700")}>{(th ? 'คาบ ' : 'P') + x.period}</span>}
+            {x.room && <span className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700")}>{x.room}</span>}
+          </div>
+          <div className={cn("text-xs mt-1 font-bold", dark ? "text-slate-300" : "text-slate-600")}>{(th ? 'ครูที่ไม่อยู่: ' : 'Absent: ') + (x.absent || '-') + '  →  ' + (th ? 'สอนแทน: ' : 'Substitute: ') + (x.sub || '-')}</div>
+          {x.reason && <div className={cn("text-xs mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{(th ? 'เหตุผล: ' : 'Reason: ') + x.reason}</div>}
+          {x.note && <div className={cn("text-xs mt-1 whitespace-pre-line break-words", dark ? "text-slate-300" : "text-slate-600")}>{x.note}</div>}
+          <EventLinkChips links={x.links} dark={dark} />
+          <div className="flex items-center gap-2 mt-2">
+            <button type="button" onClick={() => setEditing(x)} className={cn("text-xs font-bold", dark ? "text-purple-300" : "text-purple-600")}>{th ? 'แก้ไข' : 'Edit'}</button>
+            {confirmId === x.id ? (
+              <>
+                <button type="button" onClick={() => remove(x.id)} className="text-xs font-black text-rose-500">{th ? 'ยืนยันลบ' : 'Confirm delete'}</button>
+                <button type="button" onClick={() => setConfirmId(null)} className={cn("text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+              </>
+            ) : (
+              <button type="button" onClick={() => { setDelErr(null); setConfirmId(x.id); }} className={cn("text-xs font-bold", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ลบ' : 'Delete'}</button>
+            )}
+          </div>
+        </div>
+      ))}
+      {editing && <AdminSubForm initial={editing === 'new' ? null : editing} names={names} dark={dark} th={th} user={user} onClose={() => setEditing(null)} ghost={ghost} />}
+    </div>
+  );
+}
+
+function AdminSubForm({ initial, names, dark, th, user, onClose, ghost }: { initial: SubItem | null; names: string[]; dark: boolean; th: boolean; user: any; onClose: () => void; ghost: string }) {
+  const { inputCls, labelCls, errCls, primary } = adminFieldCls(dark);
+  const [date, setDate] = useState<string>(initial?.date || ymdLocal());
+  const [period, setPeriod] = useState<string>(initial?.period || '');
+  const [room, setRoom] = useState<string>(initial?.room || '');
+  const [absent, setAbsent] = useState<string>(initial?.absent || '');
+  const [sub, setSub] = useState<string>(initial?.sub || '');
+  const [reason, setReason] = useState<string>(initial?.reason || '');
+  const [note, setNote] = useState<string>(initial?.note || '');
+  const [links, setLinks] = useState<AdminLink[]>(initial?.links && initial.links.length ? initial.links.map((l) => ({ ...l })) : [{ label: '', url: '' }]);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    setErr(null);
+    if (!EVENT_YMD_RE.test(date)) { setErr(th ? 'กรุณาเลือกวันที่' : 'Please pick a date'); return; }
+    if (!absent.trim() && !sub.trim()) { setErr(th ? 'กรุณากรอกครูที่ไม่อยู่หรือครูสอนแทนอย่างน้อยหนึ่งช่อง' : 'Enter the absent teacher or the substitute'); return; }
+    const cl = cleanAdminLinks(links);
+    if (!cl.ok) { setErr(th ? 'ลิงก์ต้องขึ้นต้นด้วย https:// และไม่มีช่องว่าง' : 'Links must start with https:// and contain no spaces'); return; }
+    const payload: any = { date, period: period.trim().slice(0, 20), room: room.trim().slice(0, 40), absent: absent.trim().slice(0, 100), sub: sub.trim().slice(0, 100), reason: reason.trim().slice(0, 200), updatedBy: user?.uid || '', updatedAt: serverTimestamp() };
+    if (note.trim()) payload.note = note.trim().slice(0, 1000);
+    if (cl.list.length) payload.links = cl.list;
+    setBusy(true);
+    try {
+      if (initial) await setDoc(doc(db, 'sub_log', initial.id), payload);
+      else await addDoc(collection(db, 'sub_log'), payload);
+      onClose();
+    } catch {
+      setBusy(false);
+      setErr(th ? 'บันทึกไม่สำเร็จ (อาจยังไม่ได้ตั้งสิทธิ์ Firestore)' : 'Save failed (Firestore rules may not be set yet)');
+    }
+  };
+  const dl = 'sub-names-list';
+  return (
+    <AdminModal title={initial ? (th ? 'แก้ไขบันทึก' : 'Edit record') : (th ? 'บันทึกการสอนแทน/แลกคาบ' : 'Substitution record')} onClose={onClose} dark={dark}>
+      <div className="flex flex-col gap-3">
+        <datalist id={dl}>{names.map((n) => <option key={n} value={n} />)}</datalist>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="col-span-3 sm:col-span-1"><label className={labelCls}>{th ? 'วันที่' : 'Date'}</label><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></div>
+          <div><label className={labelCls}>{th ? 'คาบ' : 'Period'}</label><input className={inputCls} value={period} maxLength={20} onChange={(e) => setPeriod(e.target.value)} /></div>
+          <div><label className={labelCls}>{th ? 'ห้อง' : 'Class'}</label><input className={inputCls} value={room} maxLength={40} onChange={(e) => setRoom(e.target.value)} placeholder="2/5" /></div>
+        </div>
+        <div><label className={labelCls}>{th ? 'ครูที่ไม่อยู่ / ขอแลก' : 'Absent teacher'}</label><input list={dl} className={inputCls} value={absent} maxLength={100} onChange={(e) => setAbsent(e.target.value)} /></div>
+        <div><label className={labelCls}>{th ? 'ครูสอนแทน / ที่แลกด้วย' : 'Substitute teacher'}</label><input list={dl} className={inputCls} value={sub} maxLength={100} onChange={(e) => setSub(e.target.value)} /></div>
+        <div><label className={labelCls}>{th ? 'เหตุผล' : 'Reason'}</label><input className={inputCls} value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder={th ? 'เช่น ลากิจ / ไปราชการ / แลกคาบ' : 'e.g. leave / official duty / swap'} /></div>
+        <div><label className={labelCls}>{th ? 'หมายเหตุ' : 'Notes'}</label><textarea className={cn(inputCls, "min-h-[60px]")} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></div>
+        <AdminLinksEditor links={links} setLinks={setLinks} th={th} dark={dark} inputCls={inputCls} labelCls={labelCls} />
+        {err && <div className={errCls}>{err}</div>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className={ghost}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+          <button type="button" disabled={busy} onClick={save} className={primary}>{busy ? (th ? 'กำลังบันทึก…' : 'Saving…') : (th ? 'บันทึก' : 'Save')}</button>
+        </div>
+      </div>
+    </AdminModal>
+  );
+}
+
+type Resource = { id: string; kind: string; name: string; qty?: number; location?: string; note?: string; links?: AdminLink[] };
+type Booking = { id: string; kind: string; resource: string; date: string; periods: string[]; qty: number; who: string; purpose: string; note?: string };
+const DAYS_TH_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'];
+function periodSort(a: string, b: string): number {
+  return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b);
+}
+
+function AdminResourceForm({ initial, kind, existing, dark, th, user, onClose, ghost }: { initial: Resource | null; kind: string; existing: Resource[]; dark: boolean; th: boolean; user: any; onClose: () => void; ghost: string }) {
+  const { inputCls, labelCls, errCls, primary } = adminFieldCls(dark);
+  const isEq = kind === 'equipment';
+  const [name, setName] = useState<string>(initial?.name || '');
+  const [qty, setQty] = useState<string>(initial?.qty !== undefined ? String(initial.qty) : '1');
+  const [location, setLocation] = useState<string>(initial?.location || '');
+  const [note, setNote] = useState<string>(initial?.note || '');
+  const [links, setLinks] = useState<AdminLink[]>(initial?.links && initial.links.length ? initial.links.map((l) => ({ ...l })) : [{ label: '', url: '' }]);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    setErr(null);
+    const nm = name.trim();
+    if (!nm) { setErr(th ? 'กรุณากรอกชื่อ' : 'Please enter a name'); return; }
+    if (existing.some((r) => r.kind === kind && r.name === nm && r.id !== initial?.id)) { setErr(th ? 'มีชื่อนี้อยู่แล้ว' : 'This name already exists'); return; }
+    const q = parseInt(qty, 10);
+    if (isEq && !(Number.isFinite(q) && q >= 1 && q <= 9999)) { setErr(th ? 'จำนวนต้องเป็นเลข 1 ขึ้นไป' : 'Quantity must be 1 or more'); return; }
+    const cl = cleanAdminLinks(links);
+    if (!cl.ok) { setErr(th ? 'ลิงก์ต้องขึ้นต้นด้วย https:// และไม่มีช่องว่าง' : 'Links must start with https:// and contain no spaces'); return; }
+    const payload: any = { kind, name: nm.slice(0, 100), updatedBy: user?.uid || '', updatedAt: serverTimestamp() };
+    if (isEq) payload.qty = q;
+    if (location.trim()) payload.location = location.trim().slice(0, 100);
+    if (note.trim()) payload.note = note.trim().slice(0, 1000);
+    if (cl.list.length) payload.links = cl.list;
+    setBusy(true);
+    try {
+      if (initial) await setDoc(doc(db, 'resources', initial.id), payload);
+      else await addDoc(collection(db, 'resources'), payload);
+      onClose();
+    } catch {
+      setBusy(false);
+      setErr(th ? 'บันทึกไม่สำเร็จ (อาจยังไม่ได้ตั้งสิทธิ์ Firestore)' : 'Save failed (Firestore rules may not be set yet)');
+    }
+  };
+  return (
+    <AdminModal title={(initial ? (th ? 'แก้ไข' : 'Edit ') : (th ? 'เพิ่ม' : 'Add ')) + (isEq ? (th ? 'อุปกรณ์' : 'equipment') : (th ? 'ห้อง' : 'room'))} onClose={onClose} dark={dark}>
+      <div className="flex flex-col gap-3">
+        <div><label className={labelCls}>{isEq ? (th ? 'ชื่ออุปกรณ์' : 'Equipment name') : (th ? 'ชื่อ/เลขห้อง' : 'Room name/number')}</label><input className={inputCls} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} placeholder={isEq ? (th ? 'เช่น โปรเจกเตอร์พกพา' : 'e.g. Portable projector') : (th ? 'เช่น ห้อง Language Lab' : 'e.g. Language Lab')} /></div>
+        {isEq && <div><label className={labelCls}>{th ? 'จำนวนทั้งหมด' : 'Total quantity'}</label><input className={inputCls} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} /></div>}
+        <div><label className={labelCls}>{th ? 'สถานที่เก็บ / ที่ตั้ง' : 'Location'}</label><input className={inputCls} value={location} maxLength={100} onChange={(e) => setLocation(e.target.value)} /></div>
+        <div><label className={labelCls}>{th ? 'หมายเหตุ' : 'Notes'}</label><textarea className={cn(inputCls, "min-h-[60px]")} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></div>
+        <AdminLinksEditor links={links} setLinks={setLinks} th={th} dark={dark} inputCls={inputCls} labelCls={labelCls} />
+        {err && <div className={errCls}>{err}</div>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className={ghost}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+          <button type="button" disabled={busy} onClick={save} className={primary}>{busy ? (th ? 'กำลังบันทึก…' : 'Saving…') : (th ? 'บันทึก' : 'Save')}</button>
+        </div>
+      </div>
+    </AdminModal>
+  );
+}
+
+function AdminBookingForm({ kind, resource, qtyMax, presetDate, presetPeriods, periodOptions, bookings, roomOccupied, dark, th, user, onClose, ghost, lang }: { kind: string; resource: string; qtyMax?: number; presetDate: string; presetPeriods: string[]; periodOptions: [string, string][]; bookings: Booking[]; roomOccupied: (room: string, d: string, ps: string[]) => string[]; dark: boolean; th: boolean; user: any; onClose: () => void; ghost: string; lang: string }) {
+  const { inputCls, labelCls, errCls, primary } = adminFieldCls(dark);
+  const isEq = kind === 'equipment';
+  const [date, setDate] = useState<string>(presetDate);
+  const [periods, setPeriods] = useState<string[]>(presetPeriods);
+  const [qty, setQty] = useState<string>('1');
+  const [who, setWho] = useState<string>('');
+  const [purpose, setPurpose] = useState<string>('');
+  const [note, setNote] = useState<string>('');
+  const [busy, setBusy] = useState<boolean>(false);
+  const [err, setErr] = useState<string | null>(null);
+  const toggle = (p: string) => setPeriods(periods.includes(p) ? periods.filter((x) => x !== p) : periods.concat([p]).sort(periodSort));
+  const save = async () => {
+    setErr(null);
+    if (!EVENT_YMD_RE.test(date)) { setErr(th ? 'กรุณาเลือกวันที่' : 'Please pick a date'); return; }
+    if (periods.length === 0) { setErr(th ? 'กรุณาเลือกอย่างน้อยหนึ่งคาบ' : 'Pick at least one period'); return; }
+    if (!who.trim()) { setErr(th ? 'กรุณากรอกชื่อผู้จอง' : 'Please enter who is booking'); return; }
+    if (!purpose.trim()) { setErr(th ? 'กรุณากรอกวัตถุประสงค์' : 'Please enter the purpose'); return; }
+    const q = isEq ? parseInt(qty, 10) : 1;
+    if (isEq && !(Number.isFinite(q) && q >= 1)) { setErr(th ? 'จำนวนต้องเป็นเลข 1 ขึ้นไป' : 'Quantity must be 1 or more'); return; }
+    if (!isEq) {
+      const clash = bookings.filter((b) => b.kind === 'room' && b.resource === resource && b.date === date && b.periods.some((p) => periods.includes(p)));
+      if (clash.length) { setErr((th ? 'ห้องนี้ถูกจองแล้วในคาบที่เลือก (' : 'Already booked: ') + clash.map((b) => b.who).join(', ') + (th ? ')' : '')); return; }
+      const occ = roomOccupied(resource, date, periods);
+      if (occ.length) { setErr((th ? 'ห้องไม่ว่างตามตารางสอน: ' : 'Not free in the timetable: ') + occ.join(', ')); return; }
+    } else {
+      const cap = qtyMax || 0;
+      for (const p of periods) {
+        const used = bookings.filter((b) => b.kind === 'equipment' && b.resource === resource && b.date === date && b.periods.includes(p)).reduce((s, b) => s + b.qty, 0);
+        if (used + q > cap) { setErr((th ? 'คาบ ' + p + ' เหลือไม่พอ (มี ' + cap + ' ถูกจองแล้ว ' + used + ')' : 'Period ' + p + ': not enough left (' + cap + ' total, ' + used + ' booked)')); return; }
+      }
+    }
+    const payload: any = { kind, resource, date, periods: periods.slice().sort(periodSort), qty: q, who: who.trim().slice(0, 100), purpose: purpose.trim().slice(0, 200), updatedBy: user?.uid || '', updatedAt: serverTimestamp() };
+    if (note.trim()) payload.note = note.trim().slice(0, 1000);
+    setBusy(true);
+    try {
+      await addDoc(collection(db, 'bookings'), payload);
+      onClose();
+    } catch {
+      setBusy(false);
+      setErr(th ? 'บันทึกไม่สำเร็จ (อาจยังไม่ได้ตั้งสิทธิ์ Firestore)' : 'Save failed (Firestore rules may not be set yet)');
+    }
+  };
+  return (
+    <AdminModal title={(th ? 'จอง: ' : 'Book: ') + resource} onClose={onClose} dark={dark}>
+      <div className="flex flex-col gap-3">
+        <div><label className={labelCls}>{th ? 'วันที่' : 'Date'}</label><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></div>
+        <div>
+          <label className={labelCls}>{th ? 'คาบ' : 'Periods'}</label>
+          <div className="flex flex-wrap gap-1.5">
+            {periodOptions.map(([p, tm]) => (
+              <button key={p} type="button" onClick={() => toggle(p)} title={tm}
+                className={cn("px-2.5 py-1 rounded-lg border text-xs font-bold", periods.includes(p) ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"))}>{p}</button>
+            ))}
+          </div>
+        </div>
+        {isEq && <div><label className={labelCls}>{th ? 'จำนวนที่จอง (ทั้งหมด ' + (qtyMax || 0) + ')' : 'Quantity (total ' + (qtyMax || 0) + ')'}</label><input className={inputCls} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} /></div>}
+        <div><label className={labelCls}>{th ? 'ผู้จอง' : 'Booked by'}</label><input className={inputCls} value={who} maxLength={100} onChange={(e) => setWho(e.target.value)} /></div>
+        <div><label className={labelCls}>{th ? 'วัตถุประสงค์' : 'Purpose'}</label><input className={inputCls} value={purpose} maxLength={200} onChange={(e) => setPurpose(e.target.value)} placeholder={th ? 'เช่น กิจกรรมฟัง-พูด ม.2/3' : 'e.g. Listening activity'} /></div>
+        <div><label className={labelCls}>{th ? 'หมายเหตุ' : 'Notes'}</label><textarea className={cn(inputCls, "min-h-[50px]")} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></div>
+        {err && <div className={errCls}>{err}</div>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className={ghost}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+          <button type="button" disabled={busy} onClick={save} className={primary}>{busy ? (th ? 'กำลังบันทึก…' : 'Saving…') : (th ? 'ยืนยันการจอง' : 'Confirm booking')}</button>
+        </div>
+      </div>
+    </AdminModal>
+  );
+}
+
+function AdminBookingPanel({ scheduleData, theme, lang, user }: { scheduleData: any; theme: string; lang: string; user: any }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const { inputCls, labelCls, card, errCls, primary, ghost, outline } = adminFieldCls(dark);
+  const [sub, setSub] = useState<string>('rooms');
+  const [resources, setResources] = useState<Resource[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [loadErr, setLoadErr] = useState<boolean>(false);
+  const [date, setDate] = useState<string>(ymdLocal());
+  const [pick, setPick] = useState<string[]>([]);
+  const [showBusy, setShowBusy] = useState<boolean>(false);
+  const [resForm, setResForm] = useState<{ kind: string; item: Resource | null } | null>(null);
+  const [bookForm, setBookForm] = useState<{ kind: string; resource: string; qtyMax?: number } | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const [listKind, setListKind] = useState<string>('all');
+  const [showPast, setShowPast] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      const u1 = onSnapshot(collection(db, 'resources'), (snap) => {
+        const list: Resource[] = [];
+        snap.forEach((d) => {
+          const x: any = d.data();
+          if ((x.kind !== 'room' && x.kind !== 'equipment') || typeof x.name !== 'string') return;
+          list.push({ id: d.id, kind: x.kind, name: x.name, qty: typeof x.qty === 'number' && Number.isFinite(x.qty) ? x.qty : undefined, location: typeof x.location === 'string' ? x.location : undefined, note: typeof x.note === 'string' ? x.note : undefined, links: readAdminLinks(x.links) });
+        });
+        list.sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true }));
+        setResources(list);
+        setLoadErr(false);
+      }, () => setLoadErr(true));
+      const u2 = onSnapshot(collection(db, 'bookings'), (snap) => {
+        const list: Booking[] = [];
+        snap.forEach((d) => {
+          const x: any = d.data();
+          if ((x.kind !== 'room' && x.kind !== 'equipment') || typeof x.resource !== 'string' || typeof x.date !== 'string' || !EVENT_YMD_RE.test(x.date) || !Array.isArray(x.periods)) return;
+          list.push({ id: d.id, kind: x.kind, resource: x.resource, date: x.date, periods: x.periods.filter((p: any) => typeof p === 'string').sort(periodSort), qty: typeof x.qty === 'number' && x.qty >= 1 ? x.qty : 1, who: typeof x.who === 'string' ? x.who : '', purpose: typeof x.purpose === 'string' ? x.purpose : '', note: typeof x.note === 'string' ? x.note : undefined });
+        });
+        list.sort((a, b) => a.date.localeCompare(b.date) || periodSort(a.periods[0] || '', b.periods[0] || ''));
+        setBookings(list);
+        setLoadErr(false);
+      }, () => setLoadErr(true));
+      return () => { u1(); u2(); };
+    } catch { setLoadErr(true); }
+  }, []);
+
+  const recs = useMemo(() => parseScheduleRecs(scheduleData), [scheduleData]);
+  const periodOptions: [string, string][] = useMemo(() => {
+    const mp = new Map<string, string>();
+    recs.forEach((r) => { if (r.period && !mp.has(r.period)) mp.set(r.period, r.time); });
+    const arr = Array.from(mp.entries()).sort((a, b) => periodSort(a[0], b[0]));
+    return arr.length ? arr : ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((p) => [p, ''] as [string, string]);
+  }, [recs]);
+  const extraRooms = resources.filter((r) => r.kind === 'room');
+  const equipment = resources.filter((r) => r.kind === 'equipment');
+  const scheduleRooms = useMemo(() => Array.from(new Set<string>(recs.map((r) => r.room).filter((x) => !!x && x !== '-'))).sort((a: string, b: string) => a.localeCompare(b, 'th', { numeric: true })), [recs]);
+  const allRooms = useMemo(() => Array.from(new Set<string>(scheduleRooms.concat(extraRooms.map((r) => r.name)))).sort((a: string, b: string) => a.localeCompare(b, 'th', { numeric: true })), [scheduleRooms, extraRooms]);
+
+  const roomOccupied = (room: string, d: string, ps: string[]): string[] => {
+    const dt = new Date(d + 'T00:00:00');
+    if (isNaN(dt.getTime())) return [];
+    const dayKey = DAYS_TH_FULL[dt.getDay()];
+    const out: string[] = [];
+    recs.forEach((r) => {
+      if (r.room === room && r.day.startsWith(dayKey) && ps.includes(r.period)) out.push((th ? 'คาบ ' : 'P') + r.period + ' ' + (r.cls ? r.cls : r.type) + ' (' + r.name + ')');
+    });
+    return out;
+  };
+  const roomBookedBy = (room: string, d: string, ps: string[]): Booking[] => bookings.filter((b) => b.kind === 'room' && b.resource === room && b.date === d && b.periods.some((p) => ps.includes(p)));
+
+  const finder = useMemo(() => {
+    if (pick.length === 0) return { free: [] as string[], busy: [] as { room: string; why: string[] }[] };
+    const free: string[] = [];
+    const busy: { room: string; why: string[] }[] = [];
+    allRooms.forEach((rm) => {
+      const why = roomOccupied(rm, date, pick).concat(roomBookedBy(rm, date, pick).map((b) => (th ? 'จองแล้ว: ' : 'Booked: ') + b.who + ' (' + b.purpose + ')'));
+      if (why.length) busy.push({ room: rm, why }); else free.push(rm);
+    });
+    return { free, busy };
+  }, [allRooms, date, pick, recs, bookings]);
+
+  const removeDoc = async (coll: string, id: string) => {
+    setDelErr(null);
+    try { await deleteDoc(doc(db, coll, id)); setConfirm(null); }
+    catch { setDelErr(th ? 'ลบไม่สำเร็จ (ตรวจสอบสิทธิ์ Firestore)' : 'Delete failed (check Firestore rules)'); }
+  };
+  const timeOf = (p: string) => (periodOptions.find((x) => x[0] === p) || ['', ''])[1];
+  const togglePick = (p: string) => setPick(pick.includes(p) ? pick.filter((x) => x !== p) : pick.concat([p]).sort(periodSort));
+  const chip = (active: boolean) => cn("px-2.5 py-1 rounded-lg border text-xs font-bold", active ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"));
+  const today = ymdLocal();
+  const listShown = bookings.filter((b) => (listKind === 'all' || b.kind === listKind) && (showPast ? true : b.date >= today));
+
+  const doExport = (type: 'xlsx' | 'csv') => {
+    const src = bookings.filter((b) => listKind === 'all' || b.kind === listKind);
+    if (src.length === 0) return;
+    const head = [th ? 'วันที่' : 'Date', th ? 'ประเภท' : 'Type', th ? 'ห้อง/อุปกรณ์' : 'Room/Equipment', th ? 'คาบ' : 'Periods', th ? 'จำนวน' : 'Qty', th ? 'ผู้จอง' : 'Booked by', th ? 'วัตถุประสงค์' : 'Purpose', th ? 'หมายเหตุ' : 'Note'];
+    const rowsOut: any[][] = [head, ...src.map((b) => [b.date, b.kind === 'room' ? (th ? 'ห้อง' : 'Room') : (th ? 'อุปกรณ์' : 'Equipment'), b.resource, b.periods.join(', '), b.kind === 'equipment' ? b.qty : '', b.who, b.purpose, b.note || ''])];
+    const title = th ? 'รายการจองห้อง/อุปกรณ์' : 'Room and equipment bookings';
+    const base = 'bookings-' + ymdLocal();
+    if (type === 'xlsx') requestExport({ filename: base + '.xlsx', blob: rowsToXlsxBlob(rowsOut, 'Bookings'), title, previewRows: rowsOut });
+    else requestExport({ filename: base + '.csv', blob: rowsToCsvBlob(rowsOut), title, previewRows: rowsOut });
+  };
+
+  const dt0 = new Date(date + 'T00:00:00');
+  const weekend = !isNaN(dt0.getTime()) && (dt0.getDay() === 0 || dt0.getDay() === 6);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" className={chip(sub === 'rooms')} onClick={() => setSub('rooms')}>{th ? 'จองห้อง' : 'Rooms'}</button>
+        <button type="button" className={chip(sub === 'equipment')} onClick={() => setSub('equipment')}>{th ? 'อุปกรณ์' : 'Equipment'}</button>
+        <button type="button" className={chip(sub === 'list')} onClick={() => setSub('list')}>{th ? 'รายการจอง (' + bookings.filter((b) => b.date >= today).length + ')' : 'Bookings (' + bookings.filter((b) => b.date >= today).length + ')'}</button>
+      </div>
+      {loadErr && <div className={errCls}>{th ? 'ยังโหลดข้อมูลการจองไม่ได้' : 'Could not load booking data yet'}</div>}
+      {delErr && <div className={errCls}>{delErr}</div>}
+
+      {sub === 'rooms' && (
+        <>
+          <div className={card}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label className={labelCls}>{th ? 'วันที่ต้องการใช้ห้อง' : 'Date'}</label><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></div>
+              <div>
+                <label className={labelCls}>{th ? 'เลือกคาบ' : 'Periods'}</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {periodOptions.map(([p, tm]) => <button key={p} type="button" title={tm} className={chip(pick.includes(p))} onClick={() => togglePick(p)}>{p}</button>)}
+                </div>
+                {pick.length > 0 && <div className={cn("text-[11px] font-bold mt-1", dark ? "text-slate-500" : "text-slate-400")}>{pick.map((p) => (th ? 'คาบ ' : 'P') + p + (timeOf(p) ? ' ' + timeOf(p) : '')).join(' · ')}</div>}
+              </div>
+            </div>
+            <div className={cn("text-[11px] font-bold mt-2", dark ? "text-slate-500" : "text-slate-400")}>{th ? 'ห้องว่างคิดจากตารางสอนของกลุ่มสาระนี้ (คอลัมน์ "ห้อง") รวมกับรายการจองในแอป ห้องอาจถูกใช้โดยกลุ่มสาระอื่นที่ไม่อยู่ในข้อมูลนี้' : 'Free rooms come from this department\'s timetable plus bookings made here. Other departments\' use is not included.'}</div>
+          </div>
+          {weekend && <div className={cn(card, "text-sm font-bold", dark ? "text-slate-300" : "text-slate-600")}>{th ? 'วันเสาร์-อาทิตย์ไม่มีคาบในตารางสอน ห้องทุกห้องว่างตามตาราง' : 'No timetable on weekends: all rooms are free per the timetable.'}</div>}
+          {pick.length === 0 ? (
+            <div className={cn(card, "text-sm font-bold text-center py-6", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'เลือกวันที่และคาบ เพื่อดูห้องที่ว่าง' : 'Pick a date and periods to see free rooms'}</div>
+          ) : (
+            <>
+              <div className={cn("text-[11px] font-black uppercase tracking-[0.18em]", dark ? "text-slate-500" : "text-purple-400")}>{th ? 'ห้องที่ว่าง (' + finder.free.length + ')' : 'Free rooms (' + finder.free.length + ')'}</div>
+              {finder.free.length === 0 && <div className={cn(card, "text-sm font-bold", dark ? "text-slate-400" : "text-slate-500")}>{allRooms.length === 0 ? (th ? 'ยังไม่มีข้อมูลห้อง (ตารางสอนไม่มีคอลัมน์ "ห้อง" และยังไม่ได้เพิ่มห้องเอง)' : 'No rooms known yet') : (th ? 'ไม่มีห้องว่างในคาบที่เลือก' : 'No free room for the selected periods')}</div>}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {finder.free.map((rm) => {
+                  const ex = extraRooms.find((r) => r.name === rm);
+                  return (
+                    <div key={rm} className={card}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className={cn("font-black text-sm break-words", dark ? "text-slate-100" : "text-purple-950")}>{rm}</div>
+                          {ex?.location && <div className={cn("text-[11px] font-bold", dark ? "text-slate-400" : "text-slate-500")}>{ex.location}</div>}
+                          {ex?.note && <div className={cn("text-[11px]", dark ? "text-slate-400" : "text-slate-500")}>{ex.note}</div>}
+                        </div>
+                        <button type="button" className={cn(primary, "shrink-0 !px-3 !py-1.5 !text-xs")} onClick={() => setBookForm({ kind: 'room', resource: rm })}>{th ? 'จอง' : 'Book'}</button>
+                      </div>
+                      {ex && <EventLinkChips links={ex.links} dark={dark} />}
+                    </div>
+                  );
+                })}
+              </div>
+              {finder.busy.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <button type="button" onClick={() => setShowBusy(!showBusy)} className={cn("self-start text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>{showBusy ? (th ? 'ซ่อนห้องที่ไม่ว่าง' : 'Hide busy rooms') : (th ? 'ดูห้องที่ไม่ว่าง (' + finder.busy.length + ')' : 'Show busy rooms (' + finder.busy.length + ')')}</button>
+                  {showBusy && finder.busy.map((b) => (
+                    <div key={b.room} className={cn(card, "opacity-80")}>
+                      <div className={cn("font-black text-sm", dark ? "text-slate-100" : "text-purple-950")}>{b.room}</div>
+                      <div className={cn("text-[11px] font-bold mt-0.5 break-words", dark ? "text-slate-400" : "text-slate-500")}>{b.why.join(' · ')}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          <div className={card}>
+            <div className="flex items-center justify-between gap-2">
+              <div className={cn("text-[11px] font-black uppercase tracking-[0.18em]", dark ? "text-slate-500" : "text-purple-400")}>{th ? 'ห้องที่เพิ่มเอง (ที่ไม่อยู่ในตารางสอน)' : 'Extra rooms (not in timetable)'}</div>
+              <button type="button" onClick={() => setResForm({ kind: 'room', item: null })} className={outline}>+ {th ? 'เพิ่มห้อง' : 'Add room'}</button>
+            </div>
+            <div className={cn("text-[11px] font-bold mt-1", dark ? "text-slate-500" : "text-slate-400")}>{th ? 'ห้องจากตารางสอน ' + scheduleRooms.length + ' ห้อง' : scheduleRooms.length + ' rooms from the timetable'}</div>
+            {extraRooms.length === 0 ? (
+              <div className={cn("text-sm font-bold mt-2", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีห้องที่เพิ่มเอง เช่น ห้อง Language Lab ห้องประชุม' : 'None yet, e.g. language lab, meeting room'}</div>
+            ) : extraRooms.map((r) => (
+              <div key={r.id} className={cn("py-2 border-t first:border-t-0", dark ? "border-slate-800" : "border-purple-100")}>
+                <div className={cn("font-black text-sm", dark ? "text-slate-100" : "text-purple-950")}>{r.name}</div>
+                {r.location && <div className={cn("text-[11px] font-bold", dark ? "text-slate-400" : "text-slate-500")}>{r.location}</div>}
+                {r.note && <div className={cn("text-xs mt-0.5 whitespace-pre-line", dark ? "text-slate-300" : "text-slate-600")}>{r.note}</div>}
+                <EventLinkChips links={r.links} dark={dark} />
+                <div className="flex items-center gap-2 mt-1.5">
+                  <button type="button" onClick={() => setResForm({ kind: 'room', item: r })} className={cn("text-xs font-bold", dark ? "text-purple-300" : "text-purple-600")}>{th ? 'แก้ไข' : 'Edit'}</button>
+                  {confirm === 'r' + r.id ? (
+                    <>
+                      <button type="button" onClick={() => removeDoc('resources', r.id)} className="text-xs font-black text-rose-500">{th ? 'ยืนยันลบ' : 'Confirm delete'}</button>
+                      <button type="button" onClick={() => setConfirm(null)} className={cn("text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+                    </>
+                  ) : (
+                    <button type="button" onClick={() => { setDelErr(null); setConfirm('r' + r.id); }} className={cn("text-xs font-bold", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ลบ' : 'Delete'}</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {sub === 'equipment' && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <div className={cn("text-[11px] font-black uppercase tracking-[0.18em]", dark ? "text-slate-500" : "text-purple-400")}>{th ? 'ฐานข้อมูลวัสดุอุปกรณ์ (' + equipment.length + ')' : 'Equipment database (' + equipment.length + ')'}</div>
+            <button type="button" onClick={() => setResForm({ kind: 'equipment', item: null })} className={primary}>+ {th ? 'เพิ่มอุปกรณ์' : 'Add equipment'}</button>
+          </div>
+          {equipment.length === 0 && <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีอุปกรณ์ในฐานข้อมูล กด "+ เพิ่มอุปกรณ์" เพื่อเริ่ม แล้วจึงจองได้' : 'No equipment yet. Add items first, then you can book them.'}</div>}
+          {equipment.map((r) => {
+            const used = bookings.filter((b) => b.kind === 'equipment' && b.resource === r.name && b.date === today).reduce((mx, b) => Math.max(mx, b.qty), 0);
+            return (
+              <div key={r.id} className={card}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={cn("font-black text-sm break-words", dark ? "text-slate-100" : "text-purple-950")}>{r.name}</span>
+                  <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black", dark ? "bg-slate-800 text-slate-300" : "bg-purple-100 text-purple-700")}>{(th ? 'ทั้งหมด ' : 'Total ') + (r.qty ?? 0)}</span>
+                  {used > 0 && <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black bg-amber-500 text-white">{th ? 'วันนี้มีการจอง' : 'Booked today'}</span>}
+                </div>
+                {r.location && <div className={cn("text-[11px] font-bold mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{(th ? 'เก็บที่: ' : 'Stored at: ') + r.location}</div>}
+                {r.note && <div className={cn("text-xs mt-1 whitespace-pre-line break-words", dark ? "text-slate-300" : "text-slate-600")}>{r.note}</div>}
+                <EventLinkChips links={r.links} dark={dark} />
+                <div className="flex flex-wrap items-center gap-3 mt-2">
+                  <button type="button" onClick={() => setBookForm({ kind: 'equipment', resource: r.name, qtyMax: r.qty ?? 0 })} className={cn("text-xs font-black", dark ? "text-emerald-300" : "text-emerald-600")}>{th ? 'จอง' : 'Book'}</button>
+                  <button type="button" onClick={() => setResForm({ kind: 'equipment', item: r })} className={cn("text-xs font-bold", dark ? "text-purple-300" : "text-purple-600")}>{th ? 'แก้ไข' : 'Edit'}</button>
+                  {confirm === 'e' + r.id ? (
+                    <>
+                      <button type="button" onClick={() => removeDoc('resources', r.id)} className="text-xs font-black text-rose-500">{th ? 'ยืนยันลบ' : 'Confirm delete'}</button>
+                      <button type="button" onClick={() => setConfirm(null)} className={cn("text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยกเลิก' : 'Cancel'}</button>
+                    </>
+                  ) : (
+                    <button type="button" onClick={() => { setDelErr(null); setConfirm('e' + r.id); }} className={cn("text-xs font-bold", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ลบ' : 'Delete'}</button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </>
+      )}
+
+      {sub === 'list' && (
+        <>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={chip(listKind === 'all')} onClick={() => setListKind('all')}>{th ? 'ทั้งหมด' : 'All'}</button>
+            <button type="button" className={chip(listKind === 'room')} onClick={() => setListKind('room')}>{th ? 'ห้อง' : 'Rooms'}</button>
+            <button type="button" className={chip(listKind === 'equipment')} onClick={() => setListKind('equipment')}>{th ? 'อุปกรณ์' : 'Equipment'}</button>
+            <button type="button" className={chip(showPast)} onClick={() => setShowPast(!showPast)}>{th ? 'รวมที่ผ่านมาแล้ว' : 'Include past'}</button>
+          </div>
+          {bookings.length > 0 && (
+            <div className="flex gap-2">
+              <button type="button" onClick={() => doExport('xlsx')} className={outline}>Excel</button>
+              <button type="button" onClick={() => doExport('csv')} className={outline}>CSV</button>
+            </div>
+          )}
+          {listShown.length === 0 && <div className={cn(card, "text-sm font-bold text-center py-8", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ยังไม่มีรายการจอง' : 'No bookings'}</div>}
+          {listShown.map((b) => (
+            <div key={b.id} className={cn(card, b.date < today && "opacity-60")}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={cn("font-black text-sm", dark ? "text-slate-100" : "text-purple-950")}>{b.resource}</span>
+                <span className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700")}>{b.kind === 'room' ? (th ? 'ห้อง' : 'Room') : (th ? 'อุปกรณ์ × ' : 'Equipment × ') + b.qty}</span>
+              </div>
+              <div className={cn("text-[11px] font-bold mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{fmtEventDate(b.date, lang) + ' · ' + (th ? 'คาบ ' : 'P') + b.periods.join(', ') + (b.periods.length && timeOf(b.periods[0]) ? ' (' + timeOf(b.periods[0]) + (b.periods.length > 1 ? ' …' : '') + ')' : '')}</div>
+              <div className={cn("text-xs mt-1 font-bold", dark ? "text-slate-300" : "text-slate-600")}>{b.who + ' — ' + b.purpose}</div>
+              {b.note && <div className={cn("text-xs mt-0.5 whitespace-pre-line break-words", dark ? "text-slate-400" : "text-slate-500")}>{b.note}</div>}
+              <div className="flex items-center gap-2 mt-2">
+                {confirm === 'b' + b.id ? (
+                  <>
+                    <button type="button" onClick={() => removeDoc('bookings', b.id)} className="text-xs font-black text-rose-500">{th ? 'ยืนยันยกเลิกการจอง' : 'Confirm cancel'}</button>
+                    <button type="button" onClick={() => setConfirm(null)} className={cn("text-xs font-bold", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'ไม่ยกเลิก' : 'Keep'}</button>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => { setDelErr(null); setConfirm('b' + b.id); }} className={cn("text-xs font-bold", dark ? "text-slate-400 hover:text-rose-300" : "text-slate-400 hover:text-rose-500")}>{th ? 'ยกเลิกการจอง' : 'Cancel booking'}</button>
+                )}
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+
+      {resForm && <AdminResourceForm initial={resForm.item} kind={resForm.kind} existing={resources} dark={dark} th={th} user={user} onClose={() => setResForm(null)} ghost={ghost} />}
+      {bookForm && <AdminBookingForm kind={bookForm.kind} resource={bookForm.resource} qtyMax={bookForm.qtyMax} presetDate={date} presetPeriods={bookForm.kind === 'room' ? pick : []} periodOptions={periodOptions} bookings={bookings} roomOccupied={roomOccupied} dark={dark} th={th} user={user} onClose={() => setBookForm(null)} ghost={ghost} lang={lang} />}
+    </div>
+  );
+}
+
+function AdminToolbox({ teacherData, scheduleData, normalizeDate, semesterLabelText, theme, lang, user }: { teacherData: any; scheduleData: any; normalizeDate: (s: string) => string; semesterLabelText: string; theme: string; lang: string; user: any }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const [sec, setSec] = useState<string>('assistant');
+  const secs: { k: string; th: string; en: string }[] = [
+    { k: 'assistant', th: 'ผู้ช่วยเอกสาร AI', en: 'AI document helper' },
+    { k: 'library', th: 'คลังเอกสาร', en: 'Document library' },
+    { k: 'forms', th: 'แบบฟอร์มโรงเรียน', en: 'School forms' },
+    { k: 'summary', th: 'สรุปผลประเมิน', en: 'Evaluation summary' },
+    { k: 'hours', th: 'ชั่วโมงสอน', en: 'Teaching hours' },
+    { k: 'subs', th: 'สอนแทน/แลกคาบ', en: 'Substitutions' },
+    { k: 'booking', th: 'จองห้อง/อุปกรณ์', en: 'Room & equipment' },
+  ];
+  return (
+    <div className="flex flex-col gap-4 text-left">
+      <h2 className={cn("text-xl sm:text-2xl font-black tracking-tight flex items-center gap-3", dark ? "text-slate-100" : "text-purple-900")}>
+        <span className={cn("w-9 h-9 rounded-2xl flex items-center justify-center shrink-0", dark ? "bg-purple-500/15 text-purple-300" : "bg-purple-50 text-purple-500")}><FolderOpen className="w-5 h-5" /></span>
+        <span>{th ? 'เครื่องมือครู' : 'Teacher toolbox'}<span className={cn("block text-xs font-bold mt-0.5", dark ? "text-slate-400" : "text-slate-500")}>{th ? 'เฉพาะแอดมิน' : 'Admin only'}</span></span>
+      </h2>
+      <div className="flex flex-wrap gap-1.5">
+        {secs.map((s) => (
+          <button key={s.k} type="button" onClick={() => setSec(s.k)}
+            className={cn("px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold", sec === s.k ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300 hover:bg-slate-800" : "border-purple-200 text-purple-700 hover:bg-purple-50"))}>
+            {th ? s.th : s.en}
+          </button>
+        ))}
+      </div>
+      {sec === 'assistant' && <AdminDocAssistant theme={theme} lang={lang} />}
+      {sec === 'library' && <AdminDocLibrary theme={theme} lang={lang} user={user} />}
+      {sec === 'forms' && <AdminDocLibrary theme={theme} lang={lang} user={user} fixedCat="form" />}
+      {sec === 'summary' && <AdminEvalSummary teacherData={teacherData} normalizeDate={normalizeDate} semesterLabelText={semesterLabelText} theme={theme} lang={lang} />}
+      {sec === 'hours' && <AdminHours scheduleData={scheduleData} theme={theme} lang={lang} />}
+      {sec === 'subs' && <AdminSubLog scheduleData={scheduleData} theme={theme} lang={lang} user={user} />}
+      {sec === 'booking' && <AdminBookingPanel scheduleData={scheduleData} theme={theme} lang={lang} user={user} />}
+    </div>
+  );
+}
+
+function QuickAiAnswer({ question, lang, theme, ctx, semester }: { question: string; lang: string; theme: string; ctx: any; semester: any }) {
+  const th = lang === 'th';
+  const dark = theme === 'dark';
+  const [state, setState] = useState<{ status: string; text: string }>({ status: 'loading', text: '' });
+  useEffect(() => {
+    const ac = new AbortController();
+    setState({ status: 'loading', text: '' });
+    (async () => {
+      try {
+        const authHeaders = await getAuthHeaders();
+        const q = question.slice(0, 1500) + (th ? '\n\n(ตอบสั้นๆ กระชับ ไม่เกิน 8 บรรทัด)' : '\n\n(Keep the answer short, at most 8 lines.)');
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          signal: ac.signal,
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({ history: [{ role: 'user', parts: [{ text: q }] }], dataContext: ctx, lang, semester }),
+        });
+        if (res.status === 401) { setState({ status: 'error', text: th ? 'เซสชันหมดอายุ กรุณาออกจากระบบแล้วเข้าใหม่' : 'Session expired. Please sign in again.' }); return; }
+        if (res.status === 403) { setState({ status: 'error', text: th ? 'AI ใช้ได้เฉพาะแอดมิน' : 'AI is for the admin only.' }); return; }
+        if (res.status === 429) { setState({ status: 'error', text: th ? 'ถามถี่เกินไป รอสักครู่แล้วลองใหม่' : 'Too many requests. Please wait a moment.' }); return; }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data: any = await res.json();
+        setState({ status: 'done', text: typeof data?.reply === 'string' && data.reply ? data.reply : (th ? 'AI ยังตอบไม่ได้ ลองถามใหม่อีกครั้ง' : 'No answer. Please try again.') });
+      } catch (e: any) {
+        if (e?.name === 'AbortError') return;
+        setState({ status: 'error', text: th ? 'เรียก AI ไม่สำเร็จ ลองใหม่อีกครั้ง' : 'AI request failed. Please try again.' });
+      }
+    })();
+    return () => ac.abort();
+  }, [question]);
+  return (
+    <div className={cn("rounded-2xl p-2.5 text-[11px] space-y-1.5", dark ? "bg-purple-500/10 border border-purple-400/20" : "bg-purple-50 border border-purple-200")}>
+      <div className={cn("flex items-center gap-1 text-[10px] font-black uppercase tracking-wider", dark ? "text-purple-300" : "text-purple-600")}>
+        <Sparkles className={cn("w-3 h-3", state.status === 'loading' && "animate-pulse")} />
+        {state.status === 'loading' ? (th ? 'AI กำลังคิด…' : 'AI is thinking…') : (th ? 'ตอบโดย AI' : 'Answered by AI')}
+      </div>
+      {state.status === 'done' && (
+        <div className="font-medium leading-snug [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_strong]:font-black">
+          <Markdown>{state.text}</Markdown>
+        </div>
+      )}
+      {state.status === 'error' && <div className="font-bold text-rose-500">{state.text}</div>}
+    </div>
+  );
+}
+
 export default function Dashboard({ accessToken, user, lang, setLang, theme, setTheme }: DashboardProps) {
   const t = translations[lang];
+  const quickBoundsRef = useRef<HTMLDivElement>(null);
+  const quickDragged = useRef(false);
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1200);
+  const [windowHeight, setWindowHeight] = useState(typeof window !== 'undefined' ? window.innerHeight : 800);
 
   const [displayZoom, setDisplayZoom] = useState<number>(() => {
     const stored = localStorage.getItem('workloop_display_zoom');
@@ -867,7 +3533,10 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   }, [displayZoom]);
 
   useEffect(() => {
-    const handleResize = () => setWindowWidth(window.innerWidth);
+    const handleResize = () => {
+      setWindowWidth(window.innerWidth);
+      setWindowHeight(window.innerHeight);
+    };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
@@ -901,13 +3570,43 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   };
 
   const isMobile = windowWidth < 640;
-  const isTablet = windowWidth >= 640 && windowWidth < 1024;
+  const isPhoneLandscape = windowWidth >= 520 && windowWidth < 1024 && windowHeight <= 500;
+  const isPhoneBento = isMobile || isPhoneLandscape;
+  const isTablet = !isPhoneLandscape && windowWidth >= 640 && windowWidth < 1024;
 
-  const teacherId = '1evNW1UcflWMYAlwB8bFkGXiLyPilTamkph1sLTVycPU';
-  const studentId = '1sUF9nS8f4zkQ9GldUVcU82q0a7Eh83jidLYBamERcI4';
-  const studentGid = '959993909';
-  const scheduleId = '13wfOLqX81c6GAU81KpwZIgZFWIhIdQtc';
-  const scheduleGid = '1950881023';
+  const {
+    semesters,
+    selectedId: selectedSemesterId,
+    setSelectedId: setSelectedSemesterId,
+    selected: selectedSemester,
+    latestId,
+    allSemesters
+  } = useSemesters(accessToken);
+
+  const teacherId = selectedSemester.teacherSheetId;
+  const studentId = selectedSemester.studentSheetId;
+  const studentGid = selectedSemester.studentGid;
+  const scheduleId = selectedSemester.scheduleSheetId;
+  const scheduleGid = selectedSemester.scheduleGid;
+  const studentImagesFolderId = selectedSemester.studentImagesFolderId;
+
+  const [isManageSemestersOpen, setIsManageSemestersOpen] = useState(false);
+  const [isManageHubOpen, setIsManageHubOpen] = useState(false);
+  const [manageEditId, setManageEditId] = useState<string | null>(null);
+
+  const getCommentTargetId = (rowNum: number | string) =>
+    selectedSemester.id === '2569-1' ? String(rowNum) : `${selectedSemester.id}_${rowNum}`;
+
+  const chatbotSemester = useMemo(() => ({
+    id: selectedSemester.id,
+    label: semesterLabel(selectedSemester, lang),
+    teacherSheetId: selectedSemester.teacherSheetId,
+    studentSheetId: selectedSemester.studentSheetId,
+    studentGid: selectedSemester.studentGid || '',
+  }), [selectedSemester, lang]);
+
+  // Stale request protection
+  const loadRequestIdRef = useRef<number>(0);
 
   // Synchronous cache loader for 0ms visual load response
   const getLocalSheetCache = (sheetId: string, gid?: string): SpreadsheetData | null => {
@@ -956,12 +3655,12 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   const [studentData, setStudentData] = useState<SpreadsheetData | null>(() => getLocalSheetCache(studentId, studentGid));
   const [scheduleData, setScheduleData] = useState<SpreadsheetData | null>(() => getLocalSheetCache(scheduleId, scheduleGid));
   const [data, setData] = useState<SpreadsheetData | null>(() => {
-    const storedViewMode = (localStorage.getItem('workloop_view_mode') as 'teacher' | 'student') || 'teacher';
+    const storedViewMode = 'teacher' as 'teacher' | 'student'; // always start in the teacher view
     return storedViewMode === 'teacher' ? getLocalSheetCache(teacherId) : getLocalSheetCache(studentId, studentGid);
   });
   const [scheduleLoading, setScheduleLoading] = useState<boolean>(false);
   const [loading, setLoading] = useState(() => {
-    const storedViewMode = (localStorage.getItem('workloop_view_mode') as 'teacher' | 'student') || 'teacher';
+    const storedViewMode = 'teacher' as 'teacher' | 'student'; // always start in the teacher view
     const cached = storedViewMode === 'teacher' ? getLocalSheetCache(teacherId) : getLocalSheetCache(studentId, studentGid);
     return !cached; // Bypass fullscreen spinner completely if cached copy exists
   });
@@ -969,8 +3668,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   const [lastSyncChecked, setLastSyncChecked] = useState<number>(Date.now());
   const [studentDriveImages, setStudentDriveImages] = useState<any[]>([]);
   const [driveImagesLoading, setDriveImagesLoading] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'table' | 'schedule' | 'news' | 'honor' | 'scrollbar' | 'ai-chat'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'table' | 'schedule' | 'news' | 'honor' | 'report' | 'scrollbar' | 'ai-chat' | 'fun' | 'today' | 'calendar' | 'toolbox'>('overview');
   const [showMoreMobileMenu, setShowMoreMobileMenu] = useState<boolean>(false);
+  const { events: schoolEvents, error: schoolEventsError } = useSchoolEvents(true);
   const triggerHaptic = () => {
     if (navigator.vibrate) {
       navigator.vibrate(12);
@@ -1004,8 +3704,21 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     }
   }, [windowWidth, lastWidthRange]);
 
-  // Use fullscreen by default on mobile & tablet upon first user interaction
+  // Use fullscreen by default on mobile & tablet upon first user interaction (disabled in Build / dev / iframe preview mode)
   useEffect(() => {
+    const isBuildOrPreview = (() => {
+      try {
+        if ((import.meta as any).env?.DEV) return true;
+        if (window.self !== window.top) return true;
+        const host = window.location.hostname || '';
+        if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('ais-dev-')) return true;
+      } catch {
+        return true;
+      }
+      return false;
+    })();
+    if (isBuildOrPreview) return;
+
     if (isMobile || isTablet) {
       // First, try immediate request on mount (in case browser allows or loaded in an app context)
       try {
@@ -1070,37 +3783,49 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   const [radarDisplayMode, setRadarDisplayMode] = useState<'both' | 'overall' | 'barchart'>('both');
   const [selectedRadarTeacher, setSelectedRadarTeacher] = useState<string>('All');
   const [selectedAspectDetail, setSelectedAspectDetail] = useState<any | null>(null);
+  const [hoveredAspectIndex, setHoveredAspectIndex] = useState<number | null>(null);
   const [selectedGalleryTeacher, setSelectedGalleryTeacher] = useState<string>('All');
   const [selectedGalleryDate, setSelectedGalleryDate] = useState<string>('All');
   const [searchGalleryQuery, setSearchGalleryQuery] = useState<string>('');
   const [selectedGalleryImageItem, setSelectedGalleryImageItem] = useState<any | null>(null);
   const [now, setNow] = useState(new Date());
-  const [viewMode, setViewMode] = useState<'teacher' | 'student'>(
-    (localStorage.getItem('workloop_view_mode') as 'teacher' | 'student') || 'teacher'
-  );
+  const [viewMode, setViewMode] = useState<'teacher' | 'student'>('teacher'); // always start in the teacher view; the user switches by hand
+  const teacherImagesFolderId = selectedSemester.teacherImagesFolderId;
+  const activeImagesFolderId = viewMode === 'student' ? studentImagesFolderId : teacherImagesFolderId;
   const [spreadsheetId, setSpreadsheetId] = useState<string>(
-    viewMode === 'teacher' 
-      ? '1evNW1UcflWMYAlwB8bFkGXiLyPilTamkph1sLTVycPU' 
-      : '1sUF9nS8f4zkQ9GldUVcU82q0a7Eh83jidLYBamERcI4'
+    viewMode === 'teacher' ? teacherId : studentId
   );
   
   const spreadsheetLink = viewMode === 'teacher'
-    ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`
-    : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit?resourcekey=&gid=959993909#gid=959993909`;
+    ? `https://docs.google.com/spreadsheets/d/${teacherId}/edit`
+    : `https://docs.google.com/spreadsheets/d/${studentId}/edit?resourcekey=&gid=${studentGid || ''}#gid=${studentGid || ''}`;
   
   // News State
   const [news, setNews] = useState<NewsPost[]>([]);
   const [unreadNews, setUnreadNews] = useState<boolean>(false);
   const [showNewsPopup, setShowNewsPopup] = useState(false);
   const [isPostingNews, setIsPostingNews] = useState(false);
+  const [editNewsId, setEditNewsId] = useState<string | null>(null);
+  const [editNewsDraft, setEditNewsDraft] = useState<{ title: string; content: string }>({ title: '', content: '' });
+  const [confirmDelNewsId, setConfirmDelNewsId] = useState<string | null>(null);
+  const [newsBusy, setNewsBusy] = useState<boolean>(false);
   const [newPost, setNewPost] = useState({ title: '', content: '', important: false });
   const [printingSectionId, setPrintingSectionId] = useState<'teacher' | 'student' | null>(null);
   const [isReauthorizing, setIsReauthorizing] = useState(false);
   const [hasSyncError, setHasSyncError] = useState(false);
   const [isAuthIssue, setIsAuthIssue] = useState(false);
+  const [syncErrorDetail, setSyncErrorDetail] = useState('');
 
   // Comment Likes real-time synchronization
-  const [commentLikes, setCommentLikes] = useState<CommentLike[]>([]);
+  const [allCommentLikes, setAllCommentLikes] = useState<CommentLike[]>([]);
+
+  const commentLikes = useMemo(() => {
+    const semId = selectedSemester.id;
+    return allCommentLikes.filter((like: any) => {
+      const likeSem = like.semesterId ?? '2569-1';
+      return likeSem === semId;
+    });
+  }, [allCommentLikes, selectedSemester.id]);
   const [currentHour, setCurrentHour] = useState(new Date().getHours());
   const [greetingIndex, setGreetingIndex] = useState(0);
 
@@ -1120,66 +3845,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     return () => clearInterval(timer);
   }, []);
 
-  // Real-time Firestore synchronization listener for both datasets
-  useEffect(() => {
-    const teacherDocId = `${teacherId}`;
-    const studentDocId = `${studentId}${studentGid ? `_${studentGid}` : ''}`;
 
-    const unsubTeacher = onSnapshot(doc(db, 'sheets_cache', teacherDocId), (docSnap) => {
-      if (docSnap.exists()) {
-        const cached = docSnap.data();
-        if (cached && Array.isArray(cached.values) && cached.values.length > 0) {
-          const normalized = normalizeSpreadsheetRecord({
-            title: cached.title || 'Teacher Observations',
-            values: cached.values,
-            isMock: false,
-            isCached: false,
-            cachedAt: cached.cachedAt || Date.now()
-          });
-          setTeacherData(prev => {
-            if (!prev || JSON.stringify(prev.values) !== JSON.stringify(normalized.values)) {
-              if (viewMode === 'teacher') setData(normalized);
-              setLastSyncChecked(Date.now());
-              return normalized;
-            }
-            return prev;
-          });
-        }
-      }
-    }, (err) => {
-      console.warn('Teacher sheet real-time listener error:', err);
-    });
-
-    const unsubStudent = onSnapshot(doc(db, 'sheets_cache', studentDocId), (docSnap) => {
-      if (docSnap.exists()) {
-        const cached = docSnap.data();
-        if (cached && Array.isArray(cached.values) && cached.values.length > 0) {
-          const normalized = normalizeSpreadsheetRecord({
-            title: cached.title || 'Student Feedback',
-            values: cached.values,
-            isMock: false,
-            isCached: false,
-            cachedAt: cached.cachedAt || Date.now()
-          });
-          setStudentData(prev => {
-            if (!prev || JSON.stringify(prev.values) !== JSON.stringify(normalized.values)) {
-              if (viewMode === 'student') setData(normalized);
-              setLastSyncChecked(Date.now());
-              return normalized;
-            }
-            return prev;
-          });
-        }
-      }
-    }, (err) => {
-      console.warn('Student sheet real-time listener error:', err);
-    });
-
-    return () => {
-      unsubTeacher();
-      unsubStudent();
-    };
-  }, [viewMode]);
 
   useEffect(() => {
     const rotationTimer = setInterval(() => {
@@ -1201,7 +3867,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       };
     } else if (currentHour >= 11 && currentHour < 17) {
       return {
-        blob1: theme === 'dark' ? "bg-sky-500/10" : "bg-sky-450/25",
+        blob1: theme === 'dark' ? "bg-sky-500/10" : "bg-sky-400/25",
         blob2: theme === 'dark' ? "bg-emerald-500/10" : "bg-emerald-400/25",
         blob3: theme === 'dark' ? "bg-teal-500/10" : "bg-teal-300/20",
         blob4: theme === 'dark' ? "bg-cyan-500/10" : "bg-cyan-300/25",
@@ -1238,7 +3904,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         id: doc.id,
         ...doc.data()
       })) as CommentLike[];
-      setCommentLikes(likesData);
+      setAllCommentLikes(likesData);
     }, (error) => {
       handleFirestoreError(error, OperationType.GET, 'comment_likes', user?.uid, user?.email);
     });
@@ -1248,22 +3914,31 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
   const toggleCommentLike = async (rowNum: number) => {
     if (!user?.uid) return;
-    const likeDocId = `comment_${rowNum}_user_${user.uid}`;
+    const isLegacy = selectedSemester.id === '2569-1';
+    const likeDocId = isLegacy
+      ? `comment_${rowNum}_user_${user.uid}`
+      : `comment_${selectedSemester.id}_${rowNum}_user_${user.uid}`;
     const docRef = doc(db, 'comment_likes', likeDocId);
     
-    const alreadyLiked = commentLikes.some(like => like.rowNum === rowNum && like.userId === user.uid);
+    const userLike = commentLikes.find(like => like.rowNum === rowNum && like.userId === user.uid);
+    const alreadyLiked = !!userLike;
     
     try {
       if (alreadyLiked) {
-        await deleteDoc(docRef);
+        const targetDocRef = userLike?.id ? doc(db, 'comment_likes', userLike.id) : docRef;
+        await deleteDoc(targetDocRef);
       } else {
-        await setDoc(docRef, {
+        const payload: any = {
           rowNum,
           userId: user.uid,
           userEmail: user.email || '',
           userName: user.displayName || 'User',
           createdAt: serverTimestamp()
-        });
+        };
+        if (!isLegacy) {
+          payload.semesterId = selectedSemester.id;
+        }
+        await setDoc(docRef, payload);
       }
     } catch (err) {
       handleFirestoreError(err, alreadyLiked ? OperationType.DELETE : OperationType.CREATE, `comment_likes/${likeDocId}`, user.uid, user.email);
@@ -1271,7 +3946,22 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   };
 
   // Reactions real-time synchronization
-  const [reactions, setReactions] = useState<Reaction[]>([]);
+  const [allReactions, setAllReactions] = useState<Reaction[]>([]);
+
+  const reactions = useMemo(() => {
+    const semId = selectedSemester.id;
+    return allReactions.filter(r => {
+      if (r.targetType === 'news') return true;
+      if (r.targetType === 'comment') {
+        const isLegacyDigits = /^\d+$/.test(r.targetId);
+        if (isLegacyDigits) {
+          return semId === '2569-1';
+        }
+        return r.targetId.startsWith(`${semId}_`);
+      }
+      return false;
+    });
+  }, [allReactions, selectedSemester.id]);
 
   useEffect(() => {
     const q = query(collection(db, 'reactions'));
@@ -1280,7 +3970,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         id: doc.id,
         ...doc.data()
       })) as Reaction[];
-      setReactions(reactionsData);
+      setAllReactions(reactionsData);
     }, (error) => {
       handleFirestoreError(error, OperationType.GET, 'reactions', user?.uid, user?.email);
     });
@@ -1342,9 +4032,6 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   }, [news, activeTab]);
 
   useEffect(() => {
-    localStorage.setItem('workloop_view_mode', viewMode);
-    const teacherId = '1evNW1UcflWMYAlwB8bFkGXiLyPilTamkph1sLTVycPU';
-    const studentId = '1sUF9nS8f4zkQ9GldUVcU82q0a7Eh83jidLYBamERcI4';
     const newId = viewMode === 'teacher' ? teacherId : studentId;
     
     setSpreadsheetId(newId);
@@ -1367,7 +4054,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       const dd = String(today.getDate()).padStart(2, '0');
       return `${yyyy}-${mm}-${dd}`;
     });
-  }, [viewMode, teacherData, studentData]);
+  }, [viewMode, teacherId, studentId, teacherData, studentData]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -1480,16 +4167,61 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     }
   };
 
+  const handleSaveNewsEdit = async (id: string) => {
+    const ti = editNewsDraft.title.trim();
+    const co = editNewsDraft.content.trim();
+    if (!ti || !co || ti.length > 200 || co.length > 5000) {
+      setNotification({ type: 'error', text: lang === 'th' ? 'หัวข้อต้องไม่เกิน 200 ตัวอักษร เนื้อหาไม่เกิน 5,000 และห้ามว่าง' : 'Title max 200, content max 5000, neither empty' });
+      setTimeout(() => setNotification(null), 3000);
+      return;
+    }
+    setNewsBusy(true);
+    try {
+      await setDoc(doc(db, 'news', id), { title: ti, content: co }, { merge: true });
+      setEditNewsId(null);
+      setNotification({ type: 'success', text: lang === 'th' ? 'แก้ไขข่าวแล้ว' : 'News updated' });
+    } catch (e) {
+      console.error(e);
+      setNotification({ type: 'error', text: lang === 'th' ? 'แก้ไขข่าวไม่สำเร็จ' : 'Failed to update news' });
+    } finally {
+      setNewsBusy(false);
+      setTimeout(() => setNotification(null), 3000);
+    }
+  };
+
+  const handleDeleteNews = async (id: string) => {
+    setNewsBusy(true);
+    try {
+      await deleteDoc(doc(db, 'news', id));
+      setConfirmDelNewsId(null);
+      setNotification({ type: 'success', text: lang === 'th' ? 'ลบข่าวแล้ว' : 'News deleted' });
+    } catch (e) {
+      console.error(e);
+      setNotification({ type: 'error', text: lang === 'th' ? 'ลบข่าวไม่สำเร็จ' : 'Failed to delete news' });
+    } finally {
+      setNewsBusy(false);
+      setTimeout(() => setNotification(null), 3000);
+    }
+  };
+
+  const openEvaluationForm = () => {
+    const url = getEvaluationFormUrl(selectedSemester);
+    if (!url) {
+      setNotification({ type: 'error', text: lang === 'th' ? 'ยังไม่ได้ตั้งลิงก์แบบประเมินของภาคเรียนนี้ ตั้งได้ที่เมนูจัดการภาคเรียน' : 'No evaluation form link is set for this semester. Set it in Manage Semesters.' });
+      setTimeout(() => setNotification(null), 4000);
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   const triggerPrintSpreadsheet = (section: 'teacher' | 'student') => {
-    setPrintingSectionId(section);
-    setTimeout(() => {
-      window.print();
-      setPrintingSectionId(null);
-    }, 150);
+    // window.print() is blocked inside sandboxed previews, so use the PDF preview dialog instead.
+    if (section === 'teacher') handleExportCustom(teacherData, 'pdf', 'Teacher_Performance_Data');
+    else handleExportCustom(studentData, 'pdf', 'Student_Assignment_Data');
   };
 
   const handleExportAsImage = async (elementId: string, filename: string) => {
-    setNotification({ type: 'success', text: lang === 'th' ? 'กำลังส่งออกรูปภาพ...' : 'Exporting image...' });
+    setNotification({ type: 'success', text: lang === 'th' ? 'กำลังเตรียมรูปภาพ...' : 'Preparing image...' });
     setTimeout(async () => {
       const element = document.getElementById(elementId);
       if (!element) {
@@ -1497,23 +4229,20 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         return;
       }
       try {
-        const canvas = await html2canvas(element, {
+        const canvas = await captureElementToCanvas(element, {
           backgroundColor: theme === 'dark' ? '#0f172a' : '#ffffff',
-          scale: 2,
-          useCORS: true,
-          logging: false
+          scale: 2
         });
-        const dataUrl = canvas.toDataURL('image/png');
-        const link = document.createElement('a');
-        link.download = `${filename}.png`;
-        link.href = dataUrl;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setNotification({ type: 'success', text: lang === 'th' ? 'ดาวน์โหลดรูปภาพรายงานสำเร็จ!' : 'Report image downloaded successfully!' });
+        const blob = await canvasToPngBlob(canvas);
+        setNotification(null);
+        requestExport({
+          filename: filename + '.png',
+          blob,
+          title: lang === 'th' ? 'ตัวอย่างรูปภาพรายงานก่อนดาวน์โหลด' : 'Report image preview before download'
+        });
       } catch (error) {
         console.error('Image export failed:', error);
-        setNotification({ type: 'error', text: lang === 'th' ? 'ส่งออกรูปภาพล้มเหลว' : 'Image export failed' });
+        setNotification({ type: 'error', text: (lang === 'th' ? 'ส่งออกรูปภาพล้มเหลว: ' : 'Image export failed: ') + String((error as any)?.message || error).slice(0, 160) });
       } finally {
         setTimeout(() => setNotification(null), 3000);
       }
@@ -1525,32 +4254,16 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     if (!targetData || !targetData.values || targetData.values.length === 0) return;
 
     const prefix = label || targetData.title || 'spreadsheet';
-    const fileName = `${prefix}_export_${new Date().toISOString().split('T')[0]}`;
+    const fileName = prefix + '_export_' + new Date().toISOString().split('T')[0];
+    const previewTitle = lang === 'th'
+      ? 'ตัวอย่างไฟล์ก่อนดาวน์โหลด (' + format.toUpperCase() + ')'
+      : 'Preview before download (' + format.toUpperCase() + ')';
 
     try {
       if (format === 'csv') {
-        const csvContent = targetData.values
-          .map(row => 
-            row.map(cell => {
-              const escaped = String(cell).replace(/"/g, '""');
-              return `"${escaped}"`;
-            }).join(',')
-          )
-          .join('\n');
-
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.setAttribute('href', url);
-        link.setAttribute('download', `${fileName}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        requestExport({ filename: fileName + '.csv', blob: rowsToCsvBlob(targetData.values), title: previewTitle, previewRows: targetData.values });
       } else if (format === 'excel') {
-        const ws = XLSX.utils.aoa_to_sheet(targetData.values);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Data");
-        XLSX.writeFile(wb, `${fileName}.xlsx`);
+        requestExport({ filename: fileName + '.xlsx', blob: rowsToXlsxBlob(targetData.values, 'Data'), title: previewTitle, previewRows: targetData.values });
       } else if (format === 'json') {
         const headers = targetData.values[0];
         const rows = targetData.values.slice(1);
@@ -1561,60 +4274,31 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           });
           return obj;
         });
-        const blob = new Blob([JSON.stringify(jsonData, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.setAttribute('href', url);
-        link.setAttribute('download', `${fileName}.json`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        requestExport({
+          filename: fileName + '.json',
+          blob: jsonToBlob(jsonData),
+          title: previewTitle,
+          previewText: JSON.stringify(jsonData.slice(0, 5), null, 2)
+        });
       } else if (format === 'pdf') {
-        const doc = new jsPDF('landscape');
-        
-        // Translate headers to English to prevent empty/corrupted block characters
-        const headers = targetData.values[0].map(h => {
-          const check = h.trim();
-          if (/ครูต่างชาติ|teacher|ต่างชาติ/i.test(check)) return "Foreign Teacher";
-          if (/ครูผู้ประเมิน|ผู้ประเมิน|evaluator|observer/i.test(check)) return "Evaluator";
-          if (/timestamp|date|วันที่/i.test(check)) return "Timestamp";
-          if (/ชั้นเรียน|classroom|class/i.test(check)) return "Classroom";
-          if (/วิชา|subject/i.test(check)) return "Subject/Course";
-          if (/ความเห็น|feedback|comment|suggestion/i.test(check)) return "Comments/Feedback";
-          if (/ระดับ|คะแนน/i.test(check)) return "Rating Score";
-          
-          // Truncate long criteria questions to shorter descriptor
-          if (check.length > 15) {
-            if (check.includes('สื่อ')) return "Teaching Media";
-            if (check.includes('กลุ่ม') || check.includes('ควบคุม')) return "Class Control";
-            if (check.includes('กิจกรรม') || check.includes('จัดเรียน')) return "Lesson Activity";
-            if (check.includes('ภาษา')) return "Language Usage";
-            if (check.includes('เวลา')) return "Punctuality";
-            return "Pedagogy Aspect";
-          }
-          return check;
-        });
-
-        // Translate cell values to English to prevent box/empty cells 
-        const rows = targetData.values.slice(1).map(row => {
-          return row.map(cell => translateThaiToEnglishForPDF(cell));
-        });
-        
-        autoTable(doc, {
-          head: [headers],
-          body: rows,
-          theme: 'grid',
-          styles: { fontSize: 7 },
-          headStyles: { fillColor: [147, 51, 234] }
-        });
-        
-        doc.save(`${fileName}.pdf`);
+        // Thai text is kept as real Thai: the table is drawn by the browser and placed on A4 pages (see rowsToPdfBlob)
+        const pdfRows = targetData.values;
+        const pdfTitle = (lang === 'th' ? 'รายงานข้อมูล: ' : 'Data report: ') + prefix.replace(/_/g, ' ');
+        rowsToPdfBlob(pdfRows, { title: pdfTitle, subtitle: new Date().toISOString().split('T')[0] })
+          .then((pdfBlob) => requestExport({
+            filename: fileName + '.pdf',
+            blob: pdfBlob,
+            title: previewTitle,
+            previewRows: pdfRows,
+            note: lang === 'th'
+              ? 'ไฟล์ PDF แสดงภาษาไทยตามจริง (ตารางถูกวาดเป็นภาพบนหน้ากระดาษ จึงเลือกคัดลอกข้อความในไฟล์ไม่ได้)'
+              : 'The PDF keeps Thai text (the table is drawn as a picture on each page, so text in the file cannot be selected).'
+          }))
+          .catch((err) => reportExportError((lang === 'th' ? 'สร้างไฟล์ PDF ไม่สำเร็จ: ' : 'Could not create the PDF: ') + (err instanceof Error ? err.message : String(err))));
       }
-      setNotification({ type: 'success', text: `Exported to ${format.toUpperCase()}` });
     } catch (error) {
       console.error('Export error:', error);
-      setNotification({ type: 'error', text: 'Export failed' });
-    } finally {
+      setNotification({ type: 'error', text: lang === 'th' ? 'ส่งออกไม่สำเร็จ' : 'Export failed' });
       setTimeout(() => setNotification(null), 3000);
     }
   };
@@ -1738,12 +4422,15 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     }
   };
 
-  const loadStudentDriveImages = async (token: string) => {
-    if (!token) return;
+  const loadStudentDriveImages = async (token: string, folderId?: string) => {
+    if (!token || !folderId) {
+      setStudentDriveImages([]);
+      setDriveImagesLoading(false);
+      return;
+    }
     setDriveImagesLoading(true);
     let success = false;
     try {
-      const folderId = '1WkEEZi9q5EzBPsO46aHNdnSF3vemxyTgHUmf7Q-4H-OfKPk6e2MjCCdpRmXhLpIAvLwTX50a';
       const q = `'${folderId}' in parents and trashed = false`;
       const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,thumbnailLink,webContentLink,createdTime)&pageSize=100`;
       
@@ -1754,6 +4441,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       });
       
       if (res.ok) {
+        if (selectedSemester.studentImagesFolderId !== folderId && selectedSemester.teacherImagesFolderId !== folderId) {
+          return;
+        }
         const driveData = await res.json();
         if (driveData && Array.isArray(driveData.files)) {
           const imageFiles = driveData.files.filter((f: any) => 
@@ -1789,76 +4479,80 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       console.error("Error loading student drive folder files:", err);
     } finally {
       if (!success) {
-        // Fallback to beautiful mock portfolio items when Drive fetch fails
-        console.warn("Falling back to high-fidelity mock student Drive files.");
-        const mockDriveFiles = [
-          {
-            id: 'mock1',
-            name: 'Worksheet_Conversation_EP_John_Perfect.jpg',
-            createdTime: '2026-06-08T10:00:00Z',
-            mimeType: 'image/jpeg'
-          },
-          {
-            id: 'mock2',
-            name: 'Vocabulary_Game_M1_Sarah.png',
-            createdTime: '2026-06-07T14:30:00Z',
-            mimeType: 'image/png'
-          },
-          {
-            id: 'mock3',
-            name: 'Science_Lab_Report_M4_David_Excellent.jpg',
-            createdTime: '2026-06-06T11:00:00Z',
-            mimeType: 'image/jpeg'
-          },
-          {
-            id: 'mock4',
-            name: 'Speaking_Assessment_Video_Capture_Mary.jpg',
-            createdTime: '2026-06-05T09:20:00Z',
-            mimeType: 'image/jpeg'
-          },
-          {
-            id: 'mock5',
-            name: 'Classroom_Activity_Writing_Challenge.png',
-            createdTime: '2026-06-05T13:40:00Z',
-            mimeType: 'image/png'
-          }
-        ];
+        if (selectedSemester.id === '2569-1' && selectedSemester.studentImagesFolderId === folderId) {
+          // Fallback to high-fidelity mock student Drive files for legacy semester
+          console.warn("Falling back to high-fidelity mock student Drive files.");
+          const mockDriveFiles = [
+            {
+              id: 'mock1',
+              name: 'Worksheet_Conversation_EP_John_Perfect.jpg',
+              createdTime: '2026-06-08T10:00:00Z',
+              mimeType: 'image/jpeg'
+            },
+            {
+              id: 'mock2',
+              name: 'Vocabulary_Game_M1_Sarah.png',
+              createdTime: '2026-06-07T14:30:00Z',
+              mimeType: 'image/png'
+            },
+            {
+              id: 'mock3',
+              name: 'Science_Lab_Report_M4_David_Excellent.jpg',
+              createdTime: '2026-06-06T11:00:00Z',
+              mimeType: 'image/jpeg'
+            },
+            {
+              id: 'mock4',
+              name: 'Speaking_Assessment_Video_Capture_Mary.jpg',
+              createdTime: '2026-06-05T09:20:00Z',
+              mimeType: 'image/jpeg'
+            },
+            {
+              id: 'mock5',
+              name: 'Classroom_Activity_Writing_Challenge.png',
+              createdTime: '2026-06-05T13:40:00Z',
+              mimeType: 'image/png'
+            }
+          ];
 
-        const mapped = mockDriveFiles.map((f: any, idx: number) => {
-          const dateStr = f.createdTime ? f.createdTime.split('T')[0] : '';
-          const normalizedDate = normalizeDateStr(dateStr) || dateStr || 'N/A';
-          
-          const unsplashThumbnails: Record<string, string> = {
-            'mock1': 'https://images.unsplash.com/photo-1427504494785-3a9ca7044f45?w=400&q=80',
-            'mock2': 'https://images.unsplash.com/photo-1577896851231-70ef18881754?w=400&q=80',
-            'mock3': 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?w=400&q=80',
-            'mock4': 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=400&q=80',
-            'mock5': 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=400&q=80'
-          };
+          const mapped = mockDriveFiles.map((f: any, idx: number) => {
+            const dateStr = f.createdTime ? f.createdTime.split('T')[0] : '';
+            const normalizedDate = normalizeDateStr(dateStr) || dateStr || 'N/A';
+            
+            const unsplashThumbnails: Record<string, string> = {
+              'mock1': 'https://images.unsplash.com/photo-1427504494785-3a9ca7044f45?w=400&q=80',
+              'mock2': 'https://images.unsplash.com/photo-1577896851231-70ef18881754?w=400&q=80',
+              'mock3': 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?w=400&q=80',
+              'mock4': 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=400&q=80',
+              'mock5': 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=400&q=80'
+            };
 
-          const unsplashFulls: Record<string, string> = {
-            'mock1': 'https://images.unsplash.com/photo-1427504494785-3a9ca7044f45?w=1000&q=80',
-            'mock2': 'https://images.unsplash.com/photo-1577896851231-70ef18881754?w=1000&q=80',
-            'mock3': 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?w=1000&q=80',
-            'mock4': 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1000&q=80',
-            'mock5': 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=1000&q=80'
-          };
+            const unsplashFulls: Record<string, string> = {
+              'mock1': 'https://images.unsplash.com/photo-1427504494785-3a9ca7044f45?w=1000&q=80',
+              'mock2': 'https://images.unsplash.com/photo-1577896851231-70ef18881754?w=1000&q=80',
+              'mock3': 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?w=1000&q=80',
+              'mock4': 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1000&q=80',
+              'mock5': 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=1000&q=80'
+            };
 
-          return {
-            url: `https://drive.google.com/open?id=${f.id}`,
-            thumbnail: unsplashThumbnails[f.id] || '',
-            fullUrl: unsplashFulls[f.id] || '',
-            header: f.name.replace(/_/g, ' ').replace(/\.[^/.]+$/, "") || 'Student Artifact',
-            teacher: 'All',
-            evaluator: 'Student Folder',
-            date: normalizedDate,
-            comment: f.name || '',
-            rowNum: -1 - idx,
-            isDriveFolderFile: true
-          };
-        });
+            return {
+              url: `https://drive.google.com/open?id=${f.id}`,
+              thumbnail: unsplashThumbnails[f.id] || '',
+              fullUrl: unsplashFulls[f.id] || '',
+              header: f.name.replace(/_/g, ' ').replace(/\.[^/.]+$/, "") || 'Student Artifact',
+              teacher: 'All',
+              evaluator: 'Student Folder',
+              date: normalizedDate,
+              comment: f.name || '',
+              rowNum: -1 - idx,
+              isDriveFolderFile: true
+            };
+          });
 
-        setStudentDriveImages(mapped);
+          setStudentDriveImages(mapped);
+        } else {
+          setStudentDriveImages([]);
+        }
       }
       setDriveImagesLoading(false);
     }
@@ -1870,6 +4564,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       setIsSyncing(false);
       return;
     }
+    const currentRequestId = ++loadRequestIdRef.current;
+    const currentSemesterId = selectedSemester.id;
+
     if (!isBackground) {
       setLoading(true);
     } else {
@@ -1878,13 +4575,18 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     
     setScheduleLoading(true);
     const [tResult, sResult, schResult] = await Promise.all([
-      fetchSpreadsheetData(accessToken, teacherId, undefined, force),
-      fetchSpreadsheetData(accessToken, studentId, studentGid, force),
-      fetchSpreadsheetData(accessToken, scheduleId, scheduleGid, force).catch(err => {
+      fetchSpreadsheetData(accessToken, teacherId, undefined, force, 'teacher', currentSemesterId),
+      fetchSpreadsheetData(accessToken, studentId, studentGid, force, 'student', currentSemesterId),
+      fetchSpreadsheetData(accessToken, scheduleId, scheduleGid, force, 'schedule', currentSemesterId).catch(err => {
         console.warn("Failed to fetch schedule data:", err);
         return null;
       })
     ]);
+
+    // Protect against stale responses: if a request finishes after the semester changed, ignore its result.
+    if (currentRequestId !== loadRequestIdRef.current || currentSemesterId !== selectedSemester.id) {
+      return;
+    }
     
     const normalizedTeacher = tResult ? normalizeSpreadsheetRecord(tResult) : null;
     const normalizedStudent = sResult ? normalizeSpreadsheetRecord(sResult) : null;
@@ -1957,6 +4659,13 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
     setHasSyncError(hasError);
     setIsAuthIssue(authError);
+    setSyncErrorDetail(
+      ([['teacher', tResult], ['student', sResult], ['schedule', schResult]] as [string, any][])
+        .map(([k, r]) => (!r ? k + ': no response' : r.error ? k + ': ' + String(r.error).slice(0, 220) : (Array.isArray(r.values) && r.values.length <= 1 ? k + ': loaded OK but the sheet has no data rows' : '')))
+        .filter(Boolean)
+        .map((s) => '[' + currentSemesterId + '] ' + s)
+        .join(' | ') + (getLastAuthHeaderIssue() ? ' | token: ' + getLastAuthHeaderIssue() : '')
+    );
 
     const activeResult = viewMode === 'teacher' ? normalizedTeacher : normalizedStudent;
     
@@ -1981,7 +4690,6 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
   const handleRefreshClick = async () => {
     try {
-      const isGuest = accessToken === "GUEST_SESSION_TOKEN";
       const hasData = !!data;
       
       // Better UX: If there is already data on the page, refresh in background (isBackground=true)
@@ -1991,7 +4699,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         setLoading(true);
       }
 
-      if (!isGuest && hasSyncError && (isAuthIssue || !accessToken)) {
+      if (hasSyncError && (isAuthIssue || !accessToken)) {
         const result = await googleSignIn();
         if (result) {
           setIsAuthIssue(false);
@@ -1999,7 +4707,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           await loadData(isBgLoad, true);
           setNotification({
             type: 'success',
-            text: lang === 'th' ? 'อัปเดตข้อมูลล่าสุดจากสเปรดชีตสำเร็จแล้ว! 🚀' : 'Synced the latest live data from Google Sheets! 🚀'
+            text: lang === 'th' ? 'อัปเดตข้อมูลล่าสุดจากสเปรดชีตสำเร็จแล้ว!' : 'Synced the latest live data from Google Sheets!'
           });
           setTimeout(() => setNotification(null), 3500);
         }
@@ -2007,9 +4715,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         await loadData(isBgLoad, true);
         setNotification({
           type: 'success',
-          text: isGuest
-            ? (lang === 'th' ? 'รีเฟรชอัปเดตข้อมูลแดชบอร์ดล่าสุดจากระบบสำเร็จแล้ว! 🚀' : 'Refreshed and compiled the latest dashboard cache successfully! 🚀')
-            : (lang === 'th' ? 'อัปเดตข้อมูลล่าสุดจากสเปรดชีตสำเร็จแล้ว! 🚀' : 'Synced the latest live data from Google Sheets! 🚀')
+          text: lang === 'th' ? 'อัปเดตข้อมูลล่าสุดจากสเปรดชีตสำเร็จแล้ว!' : 'Synced the latest live data from Google Sheets!'
         });
         setTimeout(() => setNotification(null), 3500);
       }
@@ -2052,6 +4758,60 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
 
 
+  // React to semester change: clear previous semester data, show syncing, read cache, reset dependent states, reload
+  const prevSemesterIdRef = useRef<string>(selectedSemester.id);
+  useEffect(() => {
+    if (prevSemesterIdRef.current === selectedSemester.id) return;
+    prevSemesterIdRef.current = selectedSemester.id;
+
+    // Read cache for the new IDs
+    const newTeacher = getLocalSheetCache(teacherId);
+    const newStudent = getLocalSheetCache(studentId, studentGid);
+    const newSchedule = getLocalSheetCache(scheduleId, scheduleGid);
+    const newActive = viewMode === 'teacher' ? newTeacher : newStudent;
+
+    setTeacherData(newTeacher);
+    setStudentData(newStudent);
+    setScheduleData(newSchedule);
+    setData(newActive);
+    setIsSyncing(true);
+
+    // Reset every state that depends on the previous semester
+    setSelectedTrackerTeacher('All');
+    setSelectedRadarTeacher('All');
+    setSelectedAspectDetail(null);
+    setSelectedEvaluator('All');
+    setSelectedCoTeacher('All');
+    setAdvTeacherFilter('All');
+    setAdvClassroomFilter('All');
+    setAdvEvaluatorFilter('All');
+    setAdvQualityFilter('All');
+    setAdvStartDate('');
+    setAdvEndDate('');
+    setFilterQuery('');
+    setAiAnalysis('');
+    setIsAiAnalyzing(false);
+    setSelectedGalleryImageItem(null);
+    setSelectedGalleryTeacher('All');
+    setSelectedGalleryDate('All');
+    setSearchGalleryQuery('');
+    setStudentDriveImages([]);
+
+    setSpreadsheetId(viewMode === 'teacher' ? teacherId : studentId);
+
+    if (accessToken && activeImagesFolderId) {
+      loadStudentDriveImages(accessToken, activeImagesFolderId).catch(err => {
+        console.warn("Failed to load student drive images on semester switch:", err);
+      });
+    } else {
+      setStudentDriveImages([]);
+      setDriveImagesLoading(false);
+    }
+
+    // Force reload for new semester
+    loadData(false, true);
+  }, [selectedSemester.id, teacherId, studentId, studentGid, scheduleId, scheduleGid, activeImagesFolderId, viewMode, accessToken]);
+
   useEffect(() => {
     // Highly-optimized Real-Time SWR (Stale-While-Revalidate):
     // 1. Instantly render the cached copy from local storage (0ms initialization, prevents blocking).
@@ -2065,10 +4825,13 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     }
     
     // Smooth background fetch of portfolio drive files only ONCE per token/session, never blocking UI
-    if (accessToken) {
-      loadStudentDriveImages(accessToken).catch(err => {
+    if (accessToken && activeImagesFolderId) {
+      loadStudentDriveImages(accessToken, activeImagesFolderId).catch(err => {
         console.warn("Failed to load student drive images on mount:", err);
       });
+    } else {
+      setStudentDriveImages([]);
+      setDriveImagesLoading(false);
     }
 
     // Active Real-Time Live Background Synchronization:
@@ -2078,7 +4841,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       if (document.visibilityState === 'visible') {
         loadData(true, true); // Real-time background sync with live force-refresh
       }
-    }, 10000);
+    }, 25000);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -2094,7 +4857,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
     };
-  }, [accessToken, spreadsheetId]);
+  }, [accessToken, spreadsheetId, teacherId, studentId, studentGid, scheduleId, scheduleGid, activeImagesFolderId]);
 
   const headers = data?.values[0] || [];
   const rows = data?.values.slice(1) || [];
@@ -2168,16 +4931,102 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   const coTeacherIdx = viewMode === 'student' ? 4 : (headers.findIndex(h => /ต่างชาติ|foreign|ร่วมสอน|student|ชื่อนักเรียน|นักเรียน|ผู้รับการประเมิน|co-teacher/i.test(h)) !== -1
     ? headers.findIndex(h => /ต่างชาติ|foreign|ร่วมสอน|student|ชื่อนักเรียน|นักเรียน|ผู้รับการประเมิน|co-teacher/i.test(h))
     : 3);
+  const [showMissingDetail, setShowMissingDetail] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickHint, setQuickHint] = useState(true);
+  const [quickHover, setQuickHover] = useState(false);
+  useEffect(() => { const id = setTimeout(() => setQuickHint(false), 5000); return () => clearTimeout(id); }, []);
+  const [quickQ, setQuickQ] = useState<string | null>(null);
+  const [quickTeacher, setQuickTeacher] = useState('');
+  const [quickClass, setQuickClass] = useState('');
+  const [quickDay, setQuickDay] = useState('today');
+  const [quickInput, setQuickInput] = useState('');
+  const [quickAsk, setQuickAsk] = useState('');
+  const [alertDismissed, setAlertDismissed] = useState<string>(() => { try { return localStorage.getItem('wl-alert16') || ''; } catch { return ''; } });
+  const [bellOpen, setBellOpen] = useState(false);
+  // Pull-to-refresh (mobile): drag down from the top of the page to reload the data
+  const [pullY, setPullY] = useState(0);
+  const pullStart = useRef<number | null>(null);
+  const [showTrackerDetail, setShowTrackerDetail] = useState(false);
+  // Foreign teachers who have teaching periods (from the schedule) on the selected day, and whether an evaluation was recorded that day
+  const missingEvalInfo = useMemo(() => {
+    if (viewMode !== 'teacher' || !selectedDailyDate) return null;
+    const sv: any[][] | undefined = scheduleData?.values as any;
+    if (!sv || sv.length < 2) return null;
+    const sh = (sv[0] || []).map((h: any) => String(h || '').trim());
+    const nameI = sh.findIndex((h: string) => /ชื่อ-?สกุล|ชื่อครู|teacher|name/i.test(h));
+    const dayI = sh.findIndex((h: string) => /^(วัน|day)/i.test(h));
+    const typeI = sh.findIndex((h: string) => /ประเภท|type/i.test(h));
+    const periodI = sh.findIndex((h: string) => /คาบ|period/i.test(h));
+    const timeI = sh.findIndex((h: string) => /เวลา|time/i.test(h));
+    const classI = sh.findIndex((h: string) => /^(ชั้น|class)/i.test(h));
+    if (nameI === -1 || dayI === -1) return null;
+    const dt = new Date(selectedDailyDate + 'T00:00:00');
+    if (isNaN(dt.getTime())) return null;
+    const dayKey = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'][dt.getDay()];
+    const norm = (s: string) => String(s || '').toLowerCase().replace(/\b(mr|mrs|ms|miss|dr)\b\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+    const scheduled = new Map<string, { name: string; slots: { p: string; t: string; c: string; co: string }[] }>();
+    // Thai co-teachers: Thai teacher rows whose course code carries a '*' are team-taught with a foreign teacher in the same day/period/class
+    const codeI = sh.findIndex((h: string) => /รหัสวิชา/.test(h));
+    const thaiShort = (n: string) => 'ครู' + n.replace(/^(นางสาว|น\.ส\.|นาย|นาง|ครู|ดร\.?|อาจารย์)\s*/, '').trim().split(/\s+/)[0];
+    const coMap = new Map<string, string[]>();
+    if (codeI !== -1 && periodI !== -1 && classI !== -1) {
+      for (const r of sv.slice(1)) {
+        const tn = String(r?.[nameI] ?? '').trim();
+        if (!tn || !/[฀-๿]/.test(tn)) continue;
+        if (!String(r?.[codeI] ?? '').includes('*')) continue;
+        const d0 = String(r?.[dayI] ?? '').replace(/^วัน/, '').trim();
+        if (!d0.startsWith(dayKey)) continue;
+        const ty = typeI === -1 ? '' : String(r?.[typeI] ?? '').trim();
+        if (ty && ty !== 'สอน') continue;
+        const ck = String(r?.[periodI] ?? '').trim() + '|' + String(r?.[classI] ?? '').trim();
+        const arr0 = coMap.get(ck) || [];
+        const sn = thaiShort(tn);
+        if (!arr0.includes(sn)) arr0.push(sn);
+        coMap.set(ck, arr0);
+      }
+    }
+    for (const r of sv.slice(1)) {
+      const name = String(r?.[nameI] ?? '').trim();
+      if (!name || /[฀-๿]/.test(name)) continue; // foreign teachers only (Latin-script names)
+      const day = String(r?.[dayI] ?? '').replace(/^วัน/, '').trim();
+      if (!day.startsWith(dayKey)) continue;
+      const type = typeI === -1 ? '' : String(r?.[typeI] ?? '').trim();
+      if (type && type !== 'สอน') continue;
+      const k = norm(name);
+      if (!k) continue;
+      const slot = {
+        p: periodI === -1 ? '' : String(r?.[periodI] ?? '').trim(),
+        t: timeI === -1 ? '' : String(r?.[timeI] ?? '').trim(),
+        c: classI === -1 ? '' : String(r?.[classI] ?? '').trim(),
+        co: '',
+      };
+      slot.co = (coMap.get(slot.p + '|' + slot.c) || []).join(', ');
+      const cur = scheduled.get(k);
+      if (cur) cur.slots.push(slot); else scheduled.set(k, { name, slots: [slot] });
+    }
+    const evaluated: string[] = [];
+    rows.forEach((row: any) => {
+      if (normalizeDateStr(String(row[dateIdx] || '')) === selectedDailyDate) evaluated.push(norm(String(row[coTeacherIdx] || '')));
+    });
+    const all = Array.from(scheduled.entries()).map(([k, v]) => ({
+      ...v,
+      slots: v.slots.sort((a, b) => (parseInt(a.p) || 0) - (parseInt(b.p) || 0)),
+      done: evaluated.some(e => e && (e === k || e.includes(k) || k.includes(e))),
+    }));
+    return { total: all.length, missing: all.filter(x => !x.done), done: all.filter(x => x.done), all: [...all.filter(x => !x.done), ...all.filter(x => x.done)] };
+  }, [viewMode, selectedDailyDate, scheduleData, rows, dateIdx, coTeacherIdx]);
   const teacherIdx = headers.findIndex(h => /teacher|name of teacher|ครู|ชื่อต่างชาติ|ครูต่างชาติ/i.test(h)) !== -1 
     ? headers.findIndex(h => /teacher|name of teacher|ครู|ชื่อต่างชาติ|ครูต่างชาติ/i.test(h)) 
     : coTeacherIdx;
   const commentIdx = viewMode === 'student' 
-    ? 13 
+    ? (/ความเห็น/.test(String(headers[18] || '')) ? 18 : 13) 
     : headers.findIndex(h => /comment|feedback|suggestion|ความเห็น|ข้อเสนอแนะ/i.test(h));
   const aspectIndices = useMemo(() => {
     if (viewMode === 'student') {
       // Columns F-M (indices 5-12)
-      return [5, 6, 7, 8, 9, 10, 11, 12].filter(i => i < headers.length);
+      const isNewStudentLayout = /ความเห็น/.test(String(headers[18] || ''));
+      return (isNewStudentLayout ? [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] : [5, 6, 7, 8, 9, 10, 11, 12]).filter(i => i < headers.length);
     }
     // Specifically target columns F, G, H, I, J (indices 5, 6, 7, 8, 9)
     const targetIndices = [5, 6, 7, 8, 9];
@@ -2453,33 +5302,30 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       ? tHeaders.findIndex(h => /ครูผู้ประเมิน|ผู้ประเมิน|evaluator|observer/i.test(h)) 
       : 2;
 
+    const prefixRegex = /^(นางสาว|นาง|นาย|ด\.ญ\.|ด\.ช\.|เด็กหญิง|เด็กชาย|ครู|อาจารย์|อ\.|ผอ\.|ดร\.|ว่าที่ร้อยตรี|ว่าที่\s*ร\.ต\.|ร\.ต\.|ส\.อ\.|จ\.ส\.อ\.|mr\.?|ms\.?|mrs\.?|miss\.?|dr\.?|teacher\.?|t\.?|ajarn\.?|aj\.?)\s*/i;
+
     const counts: Record<string, number> = {};
     tRows.slice(1).forEach(row => {
       const evaluatorName = String(row[tEvaluatorIdx] || '').trim();
       if (evaluatorName && evaluatorName !== 'Unknown' && evaluatorName !== 'Anonymous' && evaluatorName !== '-' && evaluatorName !== '0') {
-        counts[evaluatorName] = (counts[evaluatorName] || 0) + 1;
+        let cleanName = evaluatorName;
+        let lastCleanName = '';
+        while (cleanName !== lastCleanName) {
+          lastCleanName = cleanName;
+          cleanName = cleanName.replace(prefixRegex, '').trim();
+        }
+        const firstWord = cleanName.split(/\s+/)[0] || '';
+        const displayName = firstWord ? 'ครู' + firstWord : 'ครู';
+        counts[displayName] = (counts[displayName] || 0) + 1;
       }
     });
 
     return Object.entries(counts)
-      .map(([name, count]) => {
+      .map(([displayName, count]) => {
         let rank: 'Legendary' | 'Champion' | 'Knight' | 'Novice' = 'Novice';
         if (count >= 13) rank = 'Legendary';
         else if (count >= 8) rank = 'Champion';
         else if (count >= 4) rank = 'Knight';
-
-        // Format name: strip all common title prefixes (นาย, นาง, นางสาว,ครู,mr,ms,etc.) and keep only the first name beginning with 'ครู'
-        let cleanName = name.trim();
-        const prefixRegex = /^(นางสาว|นาง|นาย|ครู|อาจารย์|อ\.|ดร\.|mr\.?|ms\.?|mrs\.?|dr\.?|teacher\.?|t\.?|ajarn\.?|aj\.?)\s*/i;
-        
-        let lastCleanName = '';
-        while (cleanName !== lastCleanName) {
-          lastCleanName = cleanName;
-          cleanName = cleanName.replace(prefixRegex, '');
-        }
-
-        const firstWord = cleanName.split(/\s+/)[0] || '';
-        const displayName = firstWord ? 'ครู' + firstWord : 'ครู';
 
         return { name: displayName, count, rank };
       })
@@ -2489,15 +5335,15 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   // AI teacher strengths and recommendations analysis states
   const [aiRoleFilter, setAiRoleFilter] = useState<'foreign' | 'coteacher'>('foreign');
   const [aiAnalysis, setAiAnalysis] = useState<string>(() => {
-    return localStorage.getItem(`workloop_ai_analysis_${selectedRadarTeacher}_${lang}_${aiRoleFilter}`) || '';
+    return localStorage.getItem(`workloop_ai_analysis_${selectedSemester.id}_${selectedRadarTeacher}_${lang}_${aiRoleFilter}`) || '';
   });
   const [isAiAnalyzing, setIsAiAnalyzing] = useState<boolean>(false);
 
   // Sync AI analysis output when teacher, role or language changes
   useEffect(() => {
-    const cached = localStorage.getItem(`workloop_ai_analysis_${selectedRadarTeacher}_${lang}_${aiRoleFilter}`);
+    const cached = localStorage.getItem(`workloop_ai_analysis_${selectedSemester.id}_${selectedRadarTeacher}_${lang}_${aiRoleFilter}`);
     setAiAnalysis(cached || '');
-  }, [selectedRadarTeacher, lang, aiRoleFilter]);
+  }, [selectedSemester.id, selectedRadarTeacher, lang, aiRoleFilter]);
 
   const teacherCommentsForAI = useMemo(() => {
     if (!selectedRadarTeacher) return [];
@@ -2526,9 +5372,13 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     }));
 
     try {
+      const authHeaders = await getAuthHeaders();
       const response = await fetch('/api/analyze-teacher', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders
+        },
         body: JSON.stringify({
           teacherName: selectedRadarTeacher === 'All' ? 'All Teachers (Overview)' : selectedRadarTeacher,
           averageScores: aspectScores,
@@ -2538,6 +5388,13 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         })
       });
 
+      if (response.status === 401) {
+        setAiAnalysis(lang === 'th' 
+          ? '🔒 เซสชันการเข้าสู่ระบบหมดอายุ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่อีกครั้ง' 
+          : '🔒 Session expired or unauthorized. Please log out and sign in again.');
+        return;
+      }
+
       if (!response.ok) {
         throw new Error('API failed');
       }
@@ -2545,7 +5402,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       const result = await response.json();
       const analysisText = result.analysis || 'No analysis generated.';
       setAiAnalysis(analysisText);
-      localStorage.setItem(`workloop_ai_analysis_${selectedRadarTeacher}_${lang}_${aiRoleFilter}`, analysisText);
+      localStorage.setItem(`workloop_ai_analysis_${selectedSemester.id}_${selectedRadarTeacher}_${lang}_${aiRoleFilter}`, analysisText);
     } catch (err) {
       console.error(err);
       setAiAnalysis(lang === 'th' ? '❌ ขออภัย เกิดข้อผิดพลาดในการวิเคราะห์ด้วยระบบ AI กรุณาลองใหม่อีกครั้ง' : '❌ Sorry, an error occurred during AI analysis. Please try again.');
@@ -2666,7 +5523,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       }).filter(Boolean)
     )) as string[];
 
-    if (viewMode === 'student') {
+    if (viewMode === 'student' || viewMode === 'teacher') {
       studentDriveImages.forEach(dfi => {
         // Find teacher in file name
         let matchedTeacher = 'All';
@@ -2859,6 +5716,31 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       .sort((a, b) => a.date.localeCompare(b.date));
   }, [rows, selectedTrackerTeacher, trackerTimeFilter, dateIdx, evaluatorIdx]);
 
+  const trackerBreakdown = useMemo(() => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const weekStart = getStartOfWeek(todayStr);
+    const monthStart = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-01';
+    const byEval: Record<string, number> = {};
+    const byForeign: Record<string, number> = {};
+    rows.forEach((row: any) => {
+      const ev = String(row[evaluatorIdx] || '').trim();
+      if (selectedTrackerTeacher !== 'All' && ev !== selectedTrackerTeacher) return;
+      const nd = normalizeDateStr(String(row[dateIdx] || ''));
+      let include = false;
+      if (trackerTimeFilter === 'All') include = true;
+      else if (trackerTimeFilter === 'Today') include = nd === todayStr;
+      else if (trackerTimeFilter === 'Weekly') include = nd >= weekStart;
+      else if (trackerTimeFilter === 'Monthly') include = nd >= monthStart;
+      if (!include) return;
+      const evKey = ev || '-';
+      byEval[evKey] = (byEval[evKey] || 0) + 1;
+      const fo = String(row[coTeacherIdx] || '').trim() || '-';
+      byForeign[fo] = (byForeign[fo] || 0) + 1;
+    });
+    const toArr = (o: Record<string, number>) => Object.entries(o).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+    return { byEval: toArr(byEval), byForeign: toArr(byForeign) };
+  }, [rows, selectedTrackerTeacher, trackerTimeFilter, dateIdx, evaluatorIdx, coTeacherIdx]);
+
   useEffect(() => {
     if (selectedTrackerTeacher !== 'All' && trackerTeachersList.length > 0 && !trackerTeachersList.includes(selectedTrackerTeacher)) {
       setSelectedTrackerTeacher('All');
@@ -2915,6 +5797,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
     if (!filteredRadarRows.length) return [];
 
+    const seenSubjects = new Map<string, number>();
     return aspectIndices.map((idx, index) => {
       let total = 0;
       let count = 0;
@@ -2927,14 +5810,20 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       });
       
       const aspectName = headers[idx];
+      const baseSubject = translateAspect(aspectName, lang) || `${lang === 'th' ? 'หัวข้อ' : 'Criterion'} ${index + 1}`;
+      const seenCount = (seenSubjects.get(baseSubject) || 0) + 1;
+      seenSubjects.set(baseSubject, seenCount);
+      const uniqueSubject = seenCount > 1 ? `${baseSubject} (${seenCount})` : baseSubject;
       return {
         idx,
         originalName: aspectName,
-        subject: translateAspect(aspectName, lang),
-        full: translateAspect(aspectName, lang),
+        subject: uniqueSubject,
+        full: uniqueSubject,
         A: count > 0 ? parseFloat((total / count).toFixed(2)) : 0,
         fullMark: 10,
-        color: DIMENSION_COLORS[index % DIMENSION_COLORS.length]
+        color: DIMENSION_ACTIVE_COLORS[index % DIMENSION_ACTIVE_COLORS.length],
+        softColor: DIMENSION_SOFT_COLORS[index % DIMENSION_SOFT_COLORS.length],
+        activeColor: DIMENSION_ACTIVE_COLORS[index % DIMENSION_ACTIVE_COLORS.length]
       };
     }).filter(d => d.A > 0);
   }, [rows, aspectIndices, headers, lang, radarTimeFilter, selectedRadarTeacher, dateIdx, coTeacherIdx]);
@@ -3062,24 +5951,25 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
   }, [rows, selectedAspectDetail, selectedRadarTeacher, radarTimeFilter, coTeacherIdx, dateIdx, evaluatorIdx, commentIdx]);
 
   if (loading && !data) {
-    return (
-      <div className="h-screen w-full flex items-center justify-center bg-transparent backdrop-blur-3xl">
-        <motion.div 
-          animate={{ rotate: 360 }}
-          transition={{ repeat: Infinity, duration: 2, ease: "linear" }}
-        >
-          <RefreshCw className="w-8 h-8 text-purple-400" />
-        </motion.div>
-      </div>
-    );
+    return <WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />;
   }
+
+  // Notification bell: after 16:00 on weekdays, lists the foreign teachers scheduled today who are still not evaluated
+  const alert16 = (() => {
+    if (viewMode !== 'teacher' || !missingEvalInfo || missingEvalInfo.missing.length === 0) return null;
+    const dow = now.getDay();
+    if (dow === 0 || dow === 6 || now.getHours() < 16) return null;
+    const todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    if (selectedDailyDate !== todayStr) return null;
+    return { todayStr, count: missingEvalInfo.missing.length, names: missingEvalInfo.missing.map((x: any) => String(x.name)), items: missingEvalInfo.missing as any[] };
+  })();
 
   return (
     <div className={cn("h-screen w-full font-sans flex flex-row overflow-hidden transition-colors duration-500 antialiased bg-transparent relative z-10", 
       theme === 'dark' ? "text-white" : "text-slate-900"
     )}>
       {/* Background Animated Blobs for an ultra-premium glassmorphic layout identical to the mockup */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none -z-20 bg-transparent">
+      <div className="absolute inset-0 overflow-hidden pointer-events-none -z-20 bg-transparent opacity-[0.32] saturate-75">
         {/* Blob 1 */}
         <motion.div
           animate={{
@@ -3138,20 +6028,41 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         />
       </div>
 
-      {/* Sidebar */}
+      {/* Sidebar (Desktop xl+ only; Mobile & iPad use bottom navigation bar) */}
       <aside className={cn(
-        sidebarCollapsed ? "sm:w-16 md:w-20 lg:w-24 px-1" : "sm:w-48 md:w-56 lg:w-64",
-        "hidden sm:flex w-0 sm:auto flex-col border-r transition-all duration-500 shrink-0 overflow-hidden relative",
-        theme === 'dark' ? "bg-slate-950/25 backdrop-blur-3xl border-slate-800/40" : "bg-white/20 backdrop-blur-3xl border-white/20"
+        sidebarCollapsed ? "xl:w-24 px-1" : "xl:w-64",
+        "hidden xl:flex w-0 flex-col border-r transition-all duration-500 shrink-0 overflow-hidden relative",
+        theme === 'dark' ? "bg-slate-950/[0.08] backdrop-blur-lg border-slate-800/20" : "bg-white/[0.08] backdrop-blur-lg border-white/[0.12]"
       )}>
         <div className="p-2 sm:p-3 md:p-4 lg:p-6 flex items-center justify-between gap-1 overflow-hidden relative">
           <div className="flex items-center gap-1.5 lg:gap-3 justify-center w-full sm:justify-start">
-            <div className="w-8 h-8 lg:w-10 lg:h-10 shrink-0 bg-gradient-to-br from-purple-300 to-purple-400 rounded-2xl flex items-center justify-center shadow-lg shadow-purple-200 rotate-3">
-              <FileSpreadsheet className="w-4 h-4 sm:w-5 h-5 lg:w-6 lg:h-6 text-white -rotate-3" />
+            <div className="relative w-8 h-8 lg:w-10 lg:h-10 shrink-0 rounded-xl lg:rounded-2xl shadow-lg shadow-purple-300/60">
+              <WorkLoopLogo className="w-full h-full" />
+              {/* Live-sync status dot for iPad/tablet (replaces header LIVE badge below xl) */}
+              <span
+                className="xl:hidden absolute -top-0.5 -right-0.5 z-10 flex h-[0.4rem] w-[0.4rem]"
+                title={isSyncing ? t.liveSyncing : t.liveSyncActive}
+                role="status"
+                aria-label={isSyncing ? t.liveSyncing : t.liveSyncActive}
+              >
+                <span className={cn("absolute inline-flex h-full w-full rounded-full", isSyncing ? "wl-status-halo-sync bg-sky-400" : "wl-status-halo bg-emerald-400")}></span>
+                <span className={cn("relative inline-flex rounded-full h-[0.4rem] w-[0.4rem] ring-1 ring-white/95 dark:ring-slate-900", isSyncing ? "wl-status-dot-sync bg-sky-500" : "wl-status-dot bg-emerald-500")}></span>
+              </span>
             </div>
             {!sidebarCollapsed && (
               <div className="hidden sm:flex flex-col min-w-0">
-                <span className="font-bold text-purple-900 tracking-tight text-[10px] md:text-sm lg:text-lg truncate">{t.appName}</span>
+                <span
+                  aria-label={t.appName}
+                  className="inline-flex items-baseline font-medium text-purple-700 dark:text-white tracking-tight leading-none text-xs md:text-sm lg:text-lg whitespace-nowrap select-none"
+                >
+                  {Array.from(String(t.appName)).map((ch, i) =>
+                    ch === 'o' && i >= 4 ? (
+                      <span key={i} aria-hidden="true" className="wl-mini-eye" />
+                    ) : (
+                      <span key={i} aria-hidden="true">{ch}</span>
+                    )
+                  )}
+                </span>
                 <span className={cn("text-[5px] md:text-[5.4px] lg:text-[6px] font-bold tracking-tight whitespace-nowrap", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ</span>
               </div>
             )}
@@ -3189,47 +6100,55 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
         <div className="px-1.5 sm:px-2 md:px-3 lg:px-4 mb-3 sm:mb-4 lg:mb-6">
           <div className={cn(
-            "flex p-1 lg:p-0.5 gap-1 rounded-2xl lg:rounded-full border transition-all duration-300", 
-            sidebarCollapsed ? "flex-col items-center" : "flex-col lg:flex-row",
-            theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-[#daf2ea] border-[#aadfd1]"
+            "flex p-0.5 gap-0.5 lg:gap-1 rounded-full border transition-all duration-300", 
+            sidebarCollapsed ? "flex-col items-center w-fit mx-auto" : "flex-col lg:flex-row max-sm:w-fit max-sm:mx-auto",
+            theme === 'dark' ? "bg-slate-900/40 border-slate-800" : "bg-violet-50/60 border-violet-100/50 backdrop-blur-md"
           )}>
             <button 
               onClick={() => setViewMode('teacher')}
               className={cn(
-                "w-full lg:flex-1 px-1.5 py-1.5 lg:py-2 text-[10px] sm:text-[11px] lg:text-[10px] font-black rounded-xl lg:rounded-full transition-all flex items-center justify-center lg:justify-center gap-2 lg:gap-1 shadow-xs min-w-0 overflow-hidden cursor-pointer",
+                "w-full lg:flex-1 px-1.5 py-1.5 text-[10px] sm:text-[11px] lg:text-[10px] font-black rounded-full transition-all flex items-center justify-center lg:justify-center gap-2 lg:gap-1 shadow-xs min-w-0 overflow-hidden cursor-pointer",
+              sidebarCollapsed ? "!w-8 !h-8 !p-0 lg:!flex-none" : "max-sm:!w-8 max-sm:!h-8 max-sm:!p-0",
                 viewMode === 'teacher' 
-                  ? (theme === 'dark' ? "bg-purple-600 text-white shadow-md font-bold" : "bg-white text-purple-600 shadow-xs font-bold") 
-                  : (theme === 'dark' ? "text-slate-500 hover:text-slate-400" : "text-purple-700/80 hover:text-purple-900")
+                  ? (theme === 'dark' ? "bg-slate-700 text-white shadow-sm font-bold" : "bg-white text-violet-600 shadow-sm font-bold") 
+                  : (theme === 'dark' ? "text-slate-500 hover:text-slate-400" : "text-violet-500/50 hover:text-violet-600")
               )}
               title={t.teacherMode}
             >
-              <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
-              {!sidebarCollapsed && <span className="whitespace-nowrap tracking-tight uppercase hidden sm:block truncate">{t.teacherMode}</span>}
+              <UserPen className="w-3.5 h-3.5 shrink-0" />
+              {!sidebarCollapsed && <span className="whitespace-nowrap tracking-tight hidden sm:block truncate">{lang === 'th' ? 'ครู' : 'Teacher'}</span>}
             </button>
             <button 
               onClick={() => setViewMode('student')}
               className={cn(
-                "w-full lg:flex-1 px-1.5 py-1.5 lg:py-2 text-[10px] sm:text-[11px] lg:text-[10px] font-black rounded-xl lg:rounded-full transition-all flex items-center justify-center lg:justify-center gap-2 lg:gap-1 shadow-xs min-w-0 overflow-hidden cursor-pointer",
+                "w-full lg:flex-1 px-1.5 py-1.5 text-[10px] sm:text-[11px] lg:text-[10px] font-black rounded-full transition-all flex items-center justify-center lg:justify-center gap-2 lg:gap-1 shadow-xs min-w-0 overflow-hidden cursor-pointer",
+              sidebarCollapsed ? "!w-8 !h-8 !p-0 lg:!flex-none" : "max-sm:!w-8 max-sm:!h-8 max-sm:!p-0",
                 viewMode === 'student' 
-                  ? (theme === 'dark' ? "bg-indigo-600 text-white shadow-md font-bold" : "bg-white text-indigo-600 shadow-xs font-bold") 
-                  : (theme === 'dark' ? "text-slate-500 hover:text-slate-400" : "text-indigo-700/80 hover:text-indigo-900")
+                  ? (theme === 'dark' ? "bg-slate-700 text-white shadow-sm font-bold" : "bg-white text-violet-600 shadow-sm font-bold") 
+                  : (theme === 'dark' ? "text-slate-500 hover:text-slate-400" : "text-violet-500/50 hover:text-violet-600")
               )}
               title={t.studentMode}
             >
               <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              {!sidebarCollapsed && <span className="whitespace-nowrap tracking-tight uppercase hidden sm:block truncate">{t.studentMode}</span>}
+              {!sidebarCollapsed && <span className="whitespace-nowrap tracking-tight hidden sm:block truncate">{lang === 'th' ? 'นักเรียน' : 'Student'}</span>}
             </button>
           </div>
         </div>
         
-        <nav className="flex-1 px-1 sm:px-2 md:px-3 lg:px-4 space-y-1 md:space-y-1.5 lg:space-y-2 overflow-y-auto custom-scrollbar">
+        <nav className="flex-1 px-1 sm:px-2 md:px-3 lg:px-4 space-y-1 md:space-y-1.5 lg:space-y-2 overflow-y-auto custom-scrollbar pb-2">
+          
+          {!sidebarCollapsed ? (
+            <div className={cn("pt-1 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-600" : "text-purple-400")}>{lang === 'th' ? 'หลัก' : 'Main'}</div>
+          ) : (
+            <div aria-hidden="true" className="hidden sm:block my-1.5 mx-3 h-px bg-purple-200/40" />
+          )}
           <button 
             onClick={() => setActiveTab('overview')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
               activeTab === 'overview' 
-                ? (theme === 'dark' ? "bg-purple-500 text-white shadow-lg" : "bg-purple-100 text-purple-700 shadow-sm") 
+                ? (theme === 'dark' ? "bg-purple-500/20 text-purple-200 border border-purple-500/30" : "bg-purple-100/60 text-purple-700 shadow-sm border border-white/80") 
                 : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-purple-400" : "text-slate-400 hover:bg-purple-50 hover:text-purple-400")
             )}
             title={t.dashboard}
@@ -3240,26 +6159,12 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           </button>
 
           <button 
-            onClick={() => window.open('https://docs.google.com/forms/d/e/1FAIpQLSe628rtut8UPPXGjydQ7hiEYa5OxCkhqFRAMgWdQBcMcJe0ew/viewform?usp=header', '_blank')}
-            className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group text-rose-500 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20 hover:text-rose-600",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3"
-            )}
-            title={lang === 'th' ? 'ลิงก์ประเมินครู' : 'Teacher Evaluation Form'}
-          >
-            {!sidebarCollapsed && <div className="w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all bg-transparent group-hover:bg-rose-300 hidden sm:block" />}
-            <NotebookPen className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-rose-500" />
-            {!sidebarCollapsed && <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate hidden sm:block">{lang === 'th' ? 'ลิงก์ประเมินครู' : 'Teacher Evaluation Form'}</span>}
-            {!sidebarCollapsed && <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-auto opacity-0 sm:group-hover:opacity-100 transition-opacity hidden sm:block" />}
-          </button>
-
-          <button 
             onClick={() => setActiveTab('table')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
               activeTab === 'table' 
-                ? (theme === 'dark' ? "bg-amber-500/20 text-amber-200 border border-amber-500/30" : "bg-[#FEF9E7] text-yellow-700 shadow-sm border border-yellow-100") 
+                ? (theme === 'dark' ? "bg-amber-500/20 text-amber-200 border border-amber-500/30" : "bg-yellow-100/60 text-yellow-700 shadow-sm border border-white/80") 
                 : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-amber-400" : "text-slate-400 hover:bg-[#FEF9E7]/50 hover:text-yellow-600")
             )}
             title={t.spreadsheetView}
@@ -3270,26 +6175,32 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           </button>
 
           <button 
-            onClick={() => window.open('https://jvservice.jv.ac.th/login', '_blank')}
+            onClick={() => setActiveTab('report')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/25",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3"
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              activeTab === 'report' 
+                ? (theme === 'dark' ? "bg-purple-500/20 text-purple-200 border border-purple-500/30" : "bg-purple-100/60 text-purple-700 shadow-sm border border-white/80") 
+                : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-purple-400" : "text-slate-400 hover:bg-purple-50/50 hover:text-purple-600")
             )}
-            title={t.checkAttendance}
+            title={lang === 'th' ? 'ศูนย์รายงานผล (PDF รายบุคคล)' : 'Report Center (individual PDF)'}
           >
-            {!sidebarCollapsed && <div className="w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all bg-transparent group-hover:bg-emerald-500 hidden sm:block" />}
-            <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            {!sidebarCollapsed && <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate hidden sm:block">{t.checkAttendance}</span>}
-            {!sidebarCollapsed && <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-auto opacity-0 sm:group-hover:opacity-100 transition-opacity hidden sm:block" />}
+            {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'report' ? "bg-purple-500" : "bg-transparent group-hover:bg-purple-300")} />}
+            <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-purple-500" />
+            {!sidebarCollapsed && (
+              <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
+                {lang === 'th' ? 'ศูนย์รายงานผล' : 'Report Center'}
+              </span>
+            )}
           </button>
 
           <button 
             onClick={() => setActiveTab('schedule')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
               activeTab === 'schedule' 
-                ? (theme === 'dark' ? "bg-pink-500/20 text-pink-400 border border-pink-500/30" : "bg-pink-50 text-pink-700 shadow-sm border border-pink-100") 
+                ? (theme === 'dark' ? "bg-pink-500/20 text-pink-400 border border-pink-500/30" : "bg-pink-100/60 text-pink-700 shadow-sm border border-white/80") 
                 : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-pink-400" : "text-slate-400 hover:bg-pink-50/50 hover:text-pink-600")
             )}
             title={lang === 'th' ? 'ตารางสอน' : 'Schedule'}
@@ -3298,13 +6209,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-pink-500" />
             {!sidebarCollapsed && <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate hidden sm:block">{lang === 'th' ? 'ตารางสอน' : 'Schedule'}</span>}
           </button>
-          
+
+
           <button 
             onClick={() => setActiveTab('news')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
-              activeTab === 'news' ? (theme === 'dark' ? "bg-orange-500/20 text-orange-200 border border-orange-500/30" : "bg-orange-50 text-orange-700 shadow-sm border border-orange-100") : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-orange-400" : "text-slate-400 hover:bg-orange-50 hover:text-orange-400")
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              activeTab === 'news' ? (theme === 'dark' ? "bg-orange-500/20 text-orange-200 border border-orange-500/30" : "bg-orange-100/60 text-orange-700 shadow-sm border border-white/80") : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-orange-400" : "text-slate-400 hover:bg-orange-50 hover:text-orange-400")
             )}
             title={t.newsBoard}
           >
@@ -3321,13 +6233,93 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             {!sidebarCollapsed && <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">{t.newsBoard}</span>}
           </button>
 
+          {!sidebarCollapsed ? (
+            <div className={cn("pt-3 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-600" : "text-purple-400")}>{lang === 'th' ? 'ใช้งานประจำ' : 'Daily'}</div>
+          ) : (
+            <div aria-hidden="true" className="hidden sm:block my-1.5 mx-3 h-px bg-purple-200/40" />
+          )}
+          <button 
+            onClick={() => openEvaluationForm()}
+            className={cn(
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent text-slate-400 dark:text-slate-500 hover:bg-rose-50 dark:hover:bg-rose-950/20 hover:text-rose-600",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4"
+            )}
+            title={lang === 'th' ? 'ลิงก์ประเมินครู' : 'Teacher Evaluation Form'}
+          >
+            {!sidebarCollapsed && <div className="w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all bg-transparent group-hover:bg-rose-300 hidden sm:block" />}
+            <NotebookPen className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-rose-500" />
+            {!sidebarCollapsed && <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate hidden sm:block">{lang === 'th' ? 'ฟอร์มประเมิน' : 'Eval Form'}</span>}
+            {!sidebarCollapsed && <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-auto opacity-0 sm:group-hover:opacity-100 transition-opacity hidden sm:block" />}
+          </button>
+
+          <button 
+            onClick={() => window.open('https://jvservice.jv.ac.th/login', '_blank')}
+            className={cn(
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent text-slate-400 dark:text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/25",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4"
+            )}
+            title={t.checkAttendance}
+          >
+            {!sidebarCollapsed && <div className="w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all bg-transparent group-hover:bg-emerald-500 hidden sm:block" />}
+            <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            {!sidebarCollapsed && <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate hidden sm:block">{lang === 'th' ? t.checkAttendance : 'Attendance'}</span>}
+            {!sidebarCollapsed && <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-auto opacity-0 sm:group-hover:opacity-100 transition-opacity hidden sm:block" />}
+          </button>
+
+          {!sidebarCollapsed ? (
+            <div className={cn("pt-3 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-600" : "text-purple-400")}>{lang === 'th' ? 'กิจกรรม' : 'Activities'}</div>
+          ) : (
+            <div aria-hidden="true" className="hidden sm:block my-1.5 mx-3 h-px bg-purple-200/40" />
+          )}
+          <button
+            onClick={() => setActiveTab('today')}
+            className={cn(
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              activeTab === 'today'
+                ? (theme === 'dark' ? "bg-sky-500/20 text-sky-200 border border-sky-500/30" : "bg-sky-100/60 text-sky-700 shadow-sm border border-white/80")
+                : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-sky-400" : "text-slate-400 hover:bg-sky-50/50 hover:text-sky-600")
+            )}
+            title={lang === 'th' ? 'งานวันนี้' : 'Today'}
+          >
+            {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'today' ? "bg-sky-500" : "bg-transparent group-hover:bg-sky-300")} />}
+            <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-sky-500" />
+            {!sidebarCollapsed && (
+              <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
+                {lang === 'th' ? 'งานวันนี้' : 'Today'}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('calendar')}
+            className={cn(
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              activeTab === 'calendar'
+                ? (theme === 'dark' ? "bg-amber-500/20 text-amber-200 border border-amber-500/30" : "bg-amber-100/60 text-amber-700 shadow-sm border border-white/80")
+                : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-amber-400" : "text-slate-400 hover:bg-amber-50/50 hover:text-amber-600")
+            )}
+            title={lang === 'th' ? 'ปฏิทินและกำหนดส่ง' : 'Calendar & Deadlines'}
+          >
+            {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'calendar' ? "bg-amber-500" : "bg-transparent group-hover:bg-amber-300")} />}
+            <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-amber-500" />
+            {!sidebarCollapsed && (
+              <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
+                {lang === 'th' ? 'ปฏิทิน' : 'Calendar'}
+              </span>
+            )}
+          </button>
+
+          
+
           <button 
             onClick={() => setActiveTab('honor')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
               activeTab === 'honor' 
-                ? (theme === 'dark' ? "bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-500/30" : "bg-fuchsia-50 text-fuchsia-700 shadow-sm border border-fuchsia-100") 
+                ? (theme === 'dark' ? "bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-500/30" : "bg-fuchsia-100/60 text-fuchsia-700 shadow-sm border border-white/80") 
                 : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-fuchsia-400" : "text-slate-400 hover:bg-fuchsia-50/50 hover:text-fuchsia-600")
             )}
             title={lang === 'th' ? 'ทำเนียบเกียรติยศครู' : 'Teacher Honor Board'}
@@ -3336,44 +6328,115 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-fuchsia-500" />
             {!sidebarCollapsed && (
               <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
-                {lang === 'th' ? 'ทำเนียบเกียรติยศ' : 'Teacher Honor'}
+                {lang === 'th' ? 'เกียรติยศครู' : 'Honor Board'}
               </span>
             )}
           </button>
 
           <button 
-            onClick={() => setActiveTab('ai-chat')}
+            onClick={() => setActiveTab('fun')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
-              activeTab === 'ai-chat' 
-                ? (theme === 'dark' ? "bg-pink-500/20 text-pink-300 border border-pink-500/30 shadow-lg shadow-pink-500/5 animate-pulse" : "bg-gradient-to-r from-pink-50 to-purple-50 text-purple-700 shadow-sm border border-purple-100") 
-                : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-pink-400" : "text-slate-400 hover:bg-pink-50/50 hover:text-pink-500")
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              activeTab === 'fun'
+                ? (theme === 'dark' ? "bg-teal-500/20 text-teal-200 border border-teal-500/30" : "bg-teal-100/60 text-teal-700 shadow-sm border border-white/80")
+                : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-teal-400" : "text-slate-400 hover:bg-teal-50/50 hover:text-teal-600")
             )}
-            title={lang === 'th' ? 'พูดคุยกับ AI' : 'AI Chatbot'}
+            title={lang === 'th' ? 'ความบันเทิง' : 'Entertainment'}
           >
-            {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'ai-chat' ? "bg-pink-500" : "bg-transparent group-hover:bg-pink-300")} />}
-            <Bot className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-pink-500" />
+            {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'fun' ? "bg-teal-500" : "bg-transparent group-hover:bg-teal-300")} />}
+            <Gamepad2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-teal-500" />
             {!sidebarCollapsed && (
               <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
-                {lang === 'th' ? 'ผู้ช่วยสอน AI Chat' : 'AI Companion'}
+                {lang === 'th' ? 'ความบันเทิง' : 'Entertainment'}
               </span>
             )}
-            {!sidebarCollapsed && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-pink-400 animate-pulse hidden lg:block" />}
           </button>
 
-
-
-          {!sidebarCollapsed && (
-            <div className={cn("pt-3 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-600" : "text-purple-300")}>{lang === 'th' ? 'ข้อมูลข่าวสาร' : 'Information'}</div>
+          {!sidebarCollapsed ? (
+            <div className={cn("pt-3 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-600" : "text-purple-400")}>{lang === 'th' ? 'ระบบ' : 'System'}</div>
+          ) : (
+            <div aria-hidden="true" className="hidden sm:block my-1.5 mx-3 h-px bg-purple-200/40" />
           )}
-          
+          {/* admin-only-toolbox */}
+{isAdminEmail(user?.email) && (
+<button
+            onClick={() => setActiveTab('toolbox')}
+            className={cn(
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              activeTab === 'toolbox'
+                ? (theme === 'dark' ? "bg-purple-500/20 text-purple-200 border border-purple-500/30" : "bg-purple-100/60 text-purple-700 shadow-sm border border-white/80")
+                : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-purple-400" : "text-slate-400 hover:bg-purple-50/50 hover:text-purple-600")
+            )}
+            title={lang === 'th' ? 'เครื่องมือครู (เฉพาะแอดมิน)' : 'Teacher toolbox (admin only)'}
+          >
+            {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'toolbox' ? "bg-purple-500" : "bg-transparent group-hover:bg-purple-300")} />}
+            <FolderOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-purple-500" />
+            {!sidebarCollapsed && (
+              <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
+                {lang === 'th' ? 'เครื่องมือครู' : 'Toolbox'}
+              </span>
+            )}
+          </button>
+)}
+
+          {/* admin-only-ai */}
+          {isAdminEmail(user?.email) && (
+            <button 
+              onClick={() => setActiveTab('ai-chat')}
+              className={cn(
+                "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+                sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+                activeTab === 'ai-chat' 
+                  ? (theme === 'dark' ? "bg-pink-500/20 text-pink-300 border border-pink-500/30" : "bg-pink-100/60 text-pink-700 shadow-sm border border-white/80") 
+                  : (theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-pink-400" : "text-slate-400 hover:bg-pink-50/50 hover:text-pink-500")
+              )}
+              title={lang === 'th' ? 'พูดคุยกับ AI' : 'AI Chatbot'}
+            >
+              {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'ai-chat' ? "bg-pink-500" : "bg-transparent group-hover:bg-pink-300")} />}
+              <Bot className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-pink-500" />
+              {!sidebarCollapsed && (
+                <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
+                  {lang === 'th' ? 'ผู้ช่วยสอน AI Chat' : 'AI Companion'}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* admin-only-hub */}
+{isAdminEmail(user?.email) && (
+<button
+            type="button"
+            onClick={() => setIsManageHubOpen(true)}
+            className={cn(
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-sky-400" : "text-slate-400 hover:bg-sky-50/60 hover:text-sky-600"
+            )}
+            title={lang === 'th' ? 'ศูนย์จัดการระบบ' : 'Management Hub'}
+          >
+            {!sidebarCollapsed && <div className="w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block bg-transparent group-hover:bg-sky-300" />}
+            <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-sky-500" />
+            {!sidebarCollapsed && (
+              <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
+                {lang === 'th' ? 'ศูนย์จัดการระบบ' : 'Management Hub'}
+              </span>
+            )}
+          </button>
+)}
+
+          {!sidebarCollapsed ? (
+            <div className={cn("pt-3 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-600" : "text-purple-400")}>{lang === 'th' ? 'โรงเรียน' : 'School'}</div>
+          ) : (
+            <div aria-hidden="true" className="hidden sm:block my-1.5 mx-3 h-px bg-purple-200/40" />
+          )}
           <button 
             onClick={() => window.open('https://www.cp.ac.th/', '_blank')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group transition-colors",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
-              theme === 'dark' ? "text-fuchsia-400 hover:bg-fuchsia-900/30" : "bg-fuchsia-50 text-fuchsia-600 hover:bg-fuchsia-100 hover:text-fuchsia-700"
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent transition-colors",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-fuchsia-400" : "text-slate-400 hover:bg-fuchsia-50 hover:text-fuchsia-600"
             )}
             title={t.schoolWebsite}
           >
@@ -3386,9 +6449,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           <button 
             onClick={() => window.open('https://www.facebook.com/cpsuksa', '_blank')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group transition-colors",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
-              theme === 'dark' ? "text-sky-400 hover:bg-sky-900/30" : "bg-sky-50 text-sky-600 hover:bg-sky-100 hover:text-sky-700"
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent transition-colors",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-sky-400" : "text-slate-400 hover:bg-sky-50 hover:text-sky-600"
             )}
             title={t.schoolFacebook}
           >
@@ -3401,9 +6464,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           <button 
             onClick={() => window.open('https://www.facebook.com/profile.php?id=61580354680898', '_blank')}
             className={cn(
-              "w-full p-1.5 sm:p-2.5 md:p-3 lg:p-4 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all text-left group transition-colors",
-              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3",
-              theme === 'dark' ? "text-teal-400 hover:bg-teal-900/30" : "bg-teal-50 text-teal-600 hover:bg-teal-100 hover:text-teal-700"
+              "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all text-left group border border-transparent transition-colors",
+              sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3 sm:px-3.5 lg:px-4",
+              theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-teal-400" : "text-slate-400 hover:bg-teal-50 hover:text-teal-600"
             )}
             title={t.departmentFacebook}
           >
@@ -3413,30 +6476,22 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             {!sidebarCollapsed && <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-auto opacity-0 sm:group-hover:opacity-100 transition-opacity hidden sm:block" />}
           </button>
 
-          {!sidebarCollapsed && (
-            <div className={cn("pt-3 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold text-purple-300 tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-700" : "text-purple-300")}>{lang === 'th' ? 'เมนูเพิ่มเติม' : 'Secondary'}</div>
-          )}
           
-          <div className={cn("p-1.5 sm:p-2.5 md:p-3 lg:p-4 text-slate-300 flex items-center justify-center transition-all cursor-not-allowed opacity-50 overflow-hidden", sidebarCollapsed ? "justify-center" : "sm:justify-start gap-1 sm:gap-2.5 lg:gap-3")} title={t.exportLogs}>
-            <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0" />
-            {!sidebarCollapsed && <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate hidden sm:block">{t.exportLogs}</span>}
-          </div>
-
           {!sidebarCollapsed && (
             <div className={cn("pt-4 pb-1 px-2 md:px-5 lg:px-6 text-[8px] uppercase font-bold tracking-[0.2em] truncate hidden sm:block", theme === 'dark' ? "text-slate-600" : "text-purple-300")}>{lang === 'th' ? 'การตั้งค่าระบบ' : 'Preferences'}</div>
           )}
 
           {/* Sequential Inline Language Tagger */}
-          <div className="px-1.5 sm:px-2.5 md:px-3 lg:px-4 py-1">
+          <div className={cn("py-1", sidebarCollapsed ? "px-0" : "px-1.5 sm:px-2.5 md:px-3 lg:px-4")}>
             {!sidebarCollapsed ? (
-              <div className={cn("flex flex-col sm:flex-row gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-2xl border", theme === 'dark' ? "bg-slate-900/40 border-slate-800" : "bg-indigo-50/60 border-indigo-100/50 backdrop-blur-md")}>
+              <div className={cn("flex flex-col sm:flex-row gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-full border", theme === 'dark' ? "bg-slate-900/40 border-slate-800" : "bg-sky-50/60 border-sky-100/50 backdrop-blur-md")}>
                 <button 
                   onClick={() => setLang('en')}
                   className={cn(
-                    "flex-1 py-1 text-[8px] sm:text-[10px] font-bold rounded-full transition-all cursor-pointer",
+                    "flex-1 py-1 sm:py-1.5 px-0.5 sm:px-1.5 text-[8.5px] sm:text-[10px] font-bold rounded-full transition-all cursor-pointer flex items-center justify-center",
                     lang === 'en' 
-                      ? (theme === 'dark' ? "bg-white text-slate-900 shadow-sm" : "bg-indigo-600 text-white shadow-sm") 
-                      : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-indigo-400 hover:text-indigo-600")
+                      ? (theme === 'dark' ? "bg-slate-700 text-white shadow-sm" : "bg-white text-sky-600 shadow-sm") 
+                      : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-sky-500/50 hover:text-sky-600")
                   )}
                 >
                   EN
@@ -3444,10 +6499,10 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 <button 
                   onClick={() => setLang('th')}
                   className={cn(
-                    "flex-1 py-1 text-[8px] sm:text-[10px] font-bold rounded-full transition-all cursor-pointer",
+                    "flex-1 py-1 sm:py-1.5 px-0.5 sm:px-1.5 text-[8.5px] sm:text-[10px] font-bold rounded-full transition-all cursor-pointer flex items-center justify-center",
                     lang === 'th' 
-                      ? (theme === 'dark' ? "bg-white text-slate-900 shadow-sm" : "bg-indigo-600 text-white shadow-sm") 
-                      : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-indigo-400 hover:text-indigo-600")
+                      ? (theme === 'dark' ? "bg-slate-700 text-white shadow-sm" : "bg-white text-sky-600 shadow-sm") 
+                      : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-sky-500/50 hover:text-sky-600")
                   )}
                 >
                   TH
@@ -3457,8 +6512,8 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               <button 
                 onClick={() => setLang(lang === 'en' ? 'th' : 'en')}
                 className={cn(
-                  "w-8 h-8 mx-auto rounded-xl text-[10px] font-black flex items-center justify-center transition-all cursor-pointer border hover:scale-105 active:scale-95",
-                  theme === 'dark' ? "bg-slate-900 border-slate-800 text-purple-400" : "bg-purple-100 border-purple-200 text-purple-800"
+                  "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all cursor-pointer border border-transparent text-[10px] lg:text-xs font-black leading-none",
+                  theme === 'dark' ? "text-slate-500 hover:bg-slate-800 hover:text-purple-400" : "text-slate-400 hover:bg-purple-50 hover:text-purple-600"
                 )}
                 title={lang === 'en' ? "Change to Thai" : "Change to English"}
               >
@@ -3468,9 +6523,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           </div>
 
           {/* Sequential Inline Theme Toggler */}
-          <div className="px-1.5 sm:px-2.5 md:px-3 lg:px-4 py-1">
+          <div className={cn("py-1", sidebarCollapsed ? "px-0" : "px-1.5 sm:px-2.5 md:px-3 lg:px-4")}>
             {!sidebarCollapsed ? (
-              <div className={cn("flex flex-col sm:flex-row gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-2xl border", theme === 'dark' ? "bg-slate-900/40 border-slate-800" : "bg-amber-50/60 border-amber-100/50 backdrop-blur-md")}>
+              <div className={cn("flex flex-col sm:flex-row gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-full border", theme === 'dark' ? "bg-slate-900/40 border-slate-800" : "bg-amber-50/60 border-amber-100/50 backdrop-blur-md")}>
                 <button 
                   onClick={() => setTheme('light')}
                   className={cn(
@@ -3490,7 +6545,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                     "flex-1 py-1 sm:py-1.5 px-0.5 sm:px-1.5 rounded-full transition-all flex items-center justify-center gap-1 font-bold text-[8.5px] sm:text-[10px] cursor-pointer",
                     theme === 'dark' 
                       ? "bg-slate-700 text-white shadow-sm" 
-                      : "text-amber-500 hover:text-amber-655"
+                      : "text-amber-500 hover:text-amber-600"
                   )}
                   title="Dark Mode"
                 >
@@ -3502,12 +6557,12 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               <button 
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
                 className={cn(
-                  "w-8 h-8 mx-auto rounded-xl flex items-center justify-center transition-all cursor-pointer border hover:scale-105 active:scale-95",
-                  theme === 'dark' ? "bg-slate-900 border-slate-800 text-amber-400" : "bg-amber-100 border-amber-200 text-amber-700 font-bold"
+                  "w-full p-1.5 sm:p-2 md:p-2.5 lg:p-3 rounded-full flex items-center justify-center transition-all cursor-pointer border border-transparent",
+                  theme === 'dark' ? "text-amber-400 hover:bg-slate-800" : "text-amber-500 hover:bg-amber-50 hover:text-amber-600"
                 )}
                 title={theme === 'dark' ? "Light Mode" : "Dark Mode"}
               >
-                {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5" />}
               </button>
             )}
           </div>
@@ -3565,7 +6620,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               title={t.logout}
             >
               <div className="flex items-center gap-1 sm:gap-2.5 overflow-hidden justify-center sm:justify-start">
-                <LogOut className="w-3.5 h-3.5 shrink-0 text-red-405" />
+                <LogOut className="w-3.5 h-3.5 shrink-0 text-red-400" />
                 {!sidebarCollapsed && <span className="text-[10px] sm:text-xs group-hover:scale-105 transition-transform truncate hidden sm:block">{t.logout}</span>}
               </div>
               {!sidebarCollapsed && <ChevronRight className="w-2.5 h-2.5 shrink-0 hidden sm:block" />}
@@ -3578,45 +6633,167 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       <main className={cn("flex-1 flex flex-col overflow-hidden transition-colors duration-500 bg-transparent")}>
         <header className={cn(
           "h-16 sm:h-24 transition-colors border-b px-2 sm:px-4 lg:px-8 flex items-center justify-between shrink-0 relative z-[50]",
-          theme === 'dark' ? "bg-slate-950/20 backdrop-blur-3xl border-slate-800/40" : "bg-white/20 backdrop-blur-3xl border-white/20"
+          theme === 'dark' ? "bg-slate-950/[0.08] backdrop-blur-lg border-slate-800/20" : "bg-white/[0.08] backdrop-blur-lg border-white/[0.12]"
         )}>
-          <div className="min-w-0 flex-1 mr-3 sm:mr-0">
+          {/* Mobile & iPad: app logo + live-sync dot (since sidebar is hidden below xl) */}
+          <div className="xl:hidden shrink-0 mr-2 sm:mr-3 relative" aria-label="WorkLoop">
+            <WorkLoopLogo className="w-8 h-8 sm:w-9 sm:h-9" />
+            {/* Live-sync status dot (replaces the LIVE card on mobile & iPad) */}
+            <span
+              className="absolute -top-0.5 -right-0.5 z-10 flex h-[0.4rem] w-[0.4rem]"
+              title={isSyncing ? t.liveSyncing : t.liveSyncActive}
+              role="status"
+              aria-label={isSyncing ? t.liveSyncing : t.liveSyncActive}
+            >
+              <span className={cn("absolute inline-flex h-full w-full rounded-full", isSyncing ? "wl-status-halo-sync bg-sky-400" : "wl-status-halo bg-emerald-400")}></span>
+              <span className={cn("relative inline-flex rounded-full h-[0.4rem] w-[0.4rem] ring-1 ring-white/95 dark:ring-slate-900", isSyncing ? "wl-status-dot-sync bg-sky-500" : "wl-status-dot bg-emerald-500")}></span>
+            </span>
+          </div>
+          {/* Mobile: app name with animated eyes */}
+          <div className="sm:hidden flex-1 min-w-0 flex flex-col justify-center" aria-label={t.appName + ' · ' + (lang === 'th' ? 'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ' : 'Foreign Languages Department')}>
+            <span className="inline-flex items-baseline text-lg font-medium tracking-tight leading-none select-none" aria-hidden="true">
+              {Array.from(String(t.appName)).map((ch, i) => (
+                ch === 'o' && i >= 4
+                  ? <span key={i} className={cn("wl-mini-eye", theme === 'dark' ? "text-white" : "text-purple-700")} />
+                  : <span key={i} className={cn("inline-block", theme === 'dark' ? "text-white" : "text-purple-700")}>{ch}</span>
+              ))}
+            </span>
+            <p className={cn("mt-0.5 text-[7px] font-medium leading-tight truncate", theme === 'dark' ? "text-white" : "text-purple-700")}>{lang === 'th' ? 'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ' : 'Foreign Languages Department'}</p>
+          </div>
+          <div className="hidden sm:block min-w-0 flex-1 mr-3 sm:mr-0">
             <h1 className={cn(
-              "text-[10px] min-[360px]:text-xs min-[400px]:text-sm sm:text-2xl font-black tracking-tight transition-colors duration-500 truncate whitespace-nowrap",
+              "text-[10px] min-[360px]:text-xs min-[400px]:text-sm sm:text-sm md:text-base lg:text-xl xl:text-2xl font-medium tracking-tight leading-tight transition-colors duration-500 sm:whitespace-normal",
               theme === 'dark' ? "text-white" : "text-purple-900"
-            )} title={t.appHeading}>{t.appHeading}</h1>
+            )} title={t.appName + " · " + t.appHeading}><span className={cn(!sidebarCollapsed && "xl:hidden")}><span className={cn("inline-flex items-baseline font-medium tracking-tight leading-none select-none", theme === 'dark' ? "text-white" : "text-purple-700")} aria-label={t.appName}>{Array.from(String(t.appName)).map((ch, i) => (ch === 'o' && i >= 4 ? <span key={i} aria-hidden="true" className="wl-mini-eye" /> : <span key={i} aria-hidden="true">{ch}</span>))}</span><span className="opacity-30 mx-1.5 sm:mx-2 font-normal">|</span></span><span className={cn("font-medium", theme === 'dark' ? "text-white" : "text-purple-700")}>{t.appHeading}</span></h1>
             <div className="flex items-center gap-1 sm:gap-2 mt-0.5 sm:mt-1">
               <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 mt-0.5 sm:mt-1">
                 <div className="flex items-center gap-1 sm:gap-2">
-                  <div className={cn("w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full transition-colors duration-500", 
-                    "bg-sky-400")} 
+                  <div className={cn("hidden xl:block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full transition-colors duration-500", 
+                    "bg-emerald-400")} 
                   />
-                  <p className={cn("text-[8px] sm:text-[10px] font-bold uppercase tracking-widest truncate max-w-[80px] sm:max-w-none", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
-                    {data?.title || 'Connected'}
+                  <p className={cn("text-[8px] sm:text-[10px] font-bold uppercase tracking-widest truncate max-w-[80px] sm:max-w-none", theme === 'dark' ? "text-slate-500" : "text-purple-400/80")}>
+                    {viewMode === 'teacher'
+                      ? (lang === 'th'
+                          ? `ระบบนิเทศและติดตามการสอนครูต่างชาติ · ${semesterLabel(selectedSemester, 'th')}`
+                          : `Foreign Teacher Observation & Monitoring · ${semesterLabel(selectedSemester, 'en')}`)
+                      : (lang === 'th'
+                          ? `ระบบประเมินการสอนโดยผู้เรียน · ${semesterLabel(selectedSemester, 'th')}`
+                          : `Student Teaching Evaluation System · ${semesterLabel(selectedSemester, 'en')}`)}
                   </p>
                 </div>
-                <div className={cn("hidden sm:block w-px h-3", theme === 'dark' ? "bg-slate-800" : "bg-slate-200")} />
-                <a 
-                  href={spreadsheetLink} 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  className={cn(
-                    "text-[8px] sm:text-[10px] font-black uppercase tracking-tighter sm:tracking-widest flex items-center gap-1.5 transition-all",
-                    theme === 'dark' ? "text-sky-400 hover:text-sky-300" : "text-sky-600 hover:text-sky-700"
-                  )}
-                >
-                  <Database className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-                  {viewMode === 'teacher' ? 'Source: Teacher Observations' : 'Source: Student Evaluations'}
-                  <ExternalLink className="w-2 sm:w-2.5 h-2 sm:h-2.5" />
-                </a>
               </div>
             </div>
           </div>
           
-          <div className="flex items-center gap-1.5 lg:gap-4 select-none">
-            {/* Live Sync Status Indicator Badge */}
+          <div className="flex items-center gap-1.5 lg:gap-2 flex-wrap sm:flex-nowrap justify-end select-none">
+            {/* Semester Selector */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink min-w-0">
+              <select
+                value={selectedSemesterId}
+                onChange={(e) => setSelectedSemesterId(e.target.value)}
+                aria-label={lang === 'th' ? 'เลือกภาคเรียน' : 'Select semester'}
+                className={cn(
+                  "h-7 px-2 py-0 rounded-full border text-[10px] sm:text-[11px] font-bold transition-all shadow-xs cursor-pointer outline-none max-w-[100px] min-[400px]:max-w-[130px] sm:max-w-[150px] lg:max-w-[190px] truncate",
+                  theme === 'dark' 
+                    ? "bg-slate-900 border-slate-800 text-slate-200 hover:border-slate-700 focus:border-sky-500" 
+                    : "bg-white border-purple-100 text-purple-900 hover:border-purple-200 focus:border-purple-400"
+                )}
+              >
+                {semesters.map((sem, idx) => {
+                  const isNewest = idx === 0;
+                  const label = semesterLabel(sem, lang) + (isNewest ? (lang === 'th' ? ' (ล่าสุด)' : ' (latest)') : '');
+                  return (
+                    <option key={sem.id} value={sem.id} className={theme === 'dark' ? "bg-slate-900 text-white" : "bg-white text-slate-900"}>
+                      {label}
+                    </option>
+                  );
+                })}
+              </select>
+              {selectedSemesterId !== latestId && (
+                <span className={cn(
+                  "px-1.5 sm:px-2 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold border uppercase tracking-wider whitespace-nowrap shrink-0",
+                  theme === 'dark'
+                    ? "bg-amber-950/40 border-amber-800/60 text-amber-300"
+                    : "bg-amber-50 border-amber-200 text-amber-800"
+                )}>
+                  {lang === 'th' ? 'ข้อมูลย้อนหลัง' : 'Archived'}
+                </span>
+              )}
+            </div>
+
+            {/* Notification bell (replaces the floating banner that covered the header) */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notifications'}
+                title={lang === 'th' ? 'การแจ้งเตือน' : 'Notifications'}
+                onClick={() => {
+                  const next = !bellOpen;
+                  setBellOpen(next);
+                  if (next && alert16) {
+                    try { localStorage.setItem('wl-alert16', alert16.todayStr); } catch {}
+                    setAlertDismissed(alert16.todayStr);
+                  }
+                }}
+                className={cn(
+                  "relative h-7 w-7 rounded-full border flex items-center justify-center transition-all shadow-xs cursor-pointer active:scale-95",
+                  theme === 'dark' ? "bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700" : "bg-white border-purple-100 text-purple-600 hover:bg-purple-50"
+                )}
+              >
+                <Bell className="w-3 h-3" />
+                {alert16 && alertDismissed !== alert16.todayStr && (
+                  <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-pink-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-pink-500"></span>
+                  </span>
+                )}
+              </button>
+              {bellOpen && typeof document !== 'undefined' && createPortal(
+                <>
+                  <div className="fixed inset-0 z-[9998] bg-slate-900/10" onClick={() => setBellOpen(false)} />
+                  <div
+                    role="dialog"
+                    data-popup="true"
+aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notifications'}
+                    className={cn(
+                      "fixed left-3 right-3 top-14 sm:left-auto sm:right-4 sm:top-16 sm:w-80 z-[9999] rounded-2xl border shadow-xl p-3 text-left max-h-[75vh] overflow-y-auto",
+                      theme === 'dark' ? "bg-slate-900 border-slate-700 text-slate-200" : "bg-white border-purple-100 text-slate-800"
+                    )}
+                    style={{ backgroundColor: theme === 'dark' ? '#0f172a' : '#ffffff', opacity: 1, backdropFilter: 'none', WebkitBackdropFilter: 'none' }}
+                  >
+                    <div className="text-xs font-black mb-2">{lang === 'th' ? 'การแจ้งเตือน' : 'Notifications'}</div>
+                    {alert16 ? (
+                      <div className={cn("rounded-xl border p-2.5 text-[11px] font-bold space-y-0.5", theme === 'dark' ? "bg-purple-950/30 border-purple-900/50 text-purple-200" : "bg-purple-50 border-purple-100 text-purple-900")}>
+                        <div className="font-black">
+                          {lang === 'th' ? 'เลย 16.00 น. แล้ว ยังไม่ได้ประเมิน ' + alert16.count + ' คน' : 'It is past 4 PM — ' + alert16.count + ' not yet evaluated'}
+                        </div>
+                        {alert16.items.map((x: any, idx: number) => (
+<div key={`${x.name}-${idx}`} className={cn("pt-2 mt-2 border-t first:border-t-0 first:pt-0 first:mt-0", theme === 'dark' ? "border-purple-900/50" : "border-purple-200/70")}>
+<div className="font-black">{x.name}</div>
+<div className="flex flex-wrap gap-1 mt-1">
+{x.slots.map((s: any, i: number) => (
+<span key={i} className={cn("px-1.5 py-0.5 rounded-md border text-[10px] font-bold", theme === 'dark' ? "border-slate-700 bg-slate-900 text-slate-200" : "border-purple-200 bg-white text-purple-900")}>
+{(lang === 'th' ? 'คาบ ' : 'P') + s.p}{s.t ? ' · ' + s.t : ''}{s.c ? ' · ' + s.c : ''}{s.co ? ' · ' + (lang === 'th' ? 'คู่กับ ' : 'with ') + s.co : ''}
+</span>
+))}
+</div>
+</div>
+))}
+                      </div>
+                    ) : (
+                      <p className={cn("text-[11px] font-semibold py-3 text-center", theme === 'dark' ? "text-slate-400" : "text-slate-500")}>
+                        {lang === 'th' ? 'ไม่มีการแจ้งเตือนใหม่' : 'No new notifications'}
+                      </p>
+                    )}
+                  </div>
+                </>,
+                document.body
+              )}
+            </div>
+
+            {/* Live Sync Status Indicator Badge (Desktop xl+ only; mobile & iPad show dot on logo) */}
             <div className={cn(
-              "flex items-center gap-1.5 px-2 py-1 lg:px-2.5 lg:py-1 rounded-full border text-[9px] lg:text-[10px] font-bold transition-all shadow-xs select-none",
+              "hidden xl:flex items-center gap-1.5 px-2 py-1 lg:px-2 lg:py-0.5 rounded-full border text-[9px] lg:text-[10px] font-bold transition-all shadow-xs select-none",
               theme === 'dark' 
                 ? "bg-slate-900 border-slate-800 text-slate-300" 
                 : "bg-emerald-50 border-emerald-100 text-emerald-800"
@@ -3631,10 +6808,10 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   isSyncing ? "bg-sky-500" : "bg-emerald-500"
                 )}></span>
               </span>
-              <span className="font-bold uppercase tracking-wider">
+              <span className="font-bold uppercase tracking-wider hidden sm:inline">
                 {isSyncing ? t.liveSyncing : t.liveSyncActive}
               </span>
-              <span className="text-[8px] lg:text-[9px] opacity-75 hidden sm:inline border-l pl-1.5 border-emerald-200 dark:border-slate-800 font-mono font-medium">
+              <span className="text-[8px] lg:text-[9px] opacity-75 hidden xl:inline border-l pl-1.5 border-emerald-200 dark:border-slate-800 font-mono font-medium">
                 {new Date(lastSyncChecked).toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
             </div>
@@ -3643,12 +6820,12 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               onClick={handleRefreshClick}
               disabled={loading}
               className={cn(
-                "relative p-1 px-3 lg:px-4 lg:py-1.5 text-[10px] font-black uppercase tracking-wider rounded-full flex items-center gap-1.5 disabled:opacity-50 transition-all shadow-sm active:scale-95 border cursor-pointer",
+                "relative p-1 px-2 lg:px-2 lg:py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full hidden sm:flex items-center gap-1.5 disabled:opacity-50 transition-all shadow-sm active:scale-95 border cursor-pointer",
                 theme === 'dark' ? "bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700" : "bg-white border-purple-100 text-purple-600 hover:bg-purple-50"
               )}
             >
               <RefreshCw className={cn("w-3 h-3", loading && "animate-spin")} />
-              <span className="hidden lg:inline">{t.refreshSync}</span>
+              <span className="hidden xl:inline">{t.refreshSync}</span>
               {hasSyncError && (
                 <span className="absolute -top-1 -right-1 flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
@@ -3659,33 +6836,33 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
             {/* Top Display Zoom Controller for 100% Visibility on All Screen Sizes */}
             <div className={cn(
-              "flex items-center p-0.5 lg:p-1 rounded-full border gap-0.5 lg:gap-1 shadow-xs transition-all", 
+              "flex items-center p-0.5 lg:p-0.5 rounded-full border gap-0.5 lg:gap-0.5 shadow-xs transition-all", 
               theme === 'dark' ? "bg-slate-800 border-slate-700 text-slate-200" : "bg-teal-50/50 border-teal-100 text-teal-900"
             )}
               title={t.displayZoom}
             >
-              <span className="text-[7px] lg:text-[9.5px] font-black uppercase tracking-wider pl-1.5 hidden lg:inline">{t.displayZoom}</span>
+              <span className="text-[7px] lg:text-[9.5px] font-black uppercase tracking-wider pl-1.5 hidden xl:inline">{t.displayZoom}</span>
               <div className="flex gap-0.5 sm:gap-1 items-center bg-transparent">
                 <button
                   onClick={() => setDisplayZoom(prev => Math.max(0.7, parseFloat((prev - 0.05).toFixed(2))))}
                   className={cn(
-                    "p-1 sm:p-1 rounded-full transition-all flex items-center justify-center font-bold cursor-pointer border hover:scale-105 active:scale-95 shadow-2xs",
+                    "p-0.5 rounded-full transition-all flex items-center justify-center font-bold cursor-pointer border hover:scale-105 active:scale-95 shadow-2xs",
                     theme === 'dark' 
                       ? "bg-slate-700 hover:bg-slate-600 text-white border-slate-600" 
                       : "bg-white hover:bg-teal-100 text-teal-700 border-teal-200"
                   )}
                   title={t.zoomOut}
                 >
-                  <ZoomOut className="w-2.5 h-2.5 lg:w-3 lg:h-3 shrink-0" />
+                  <ZoomOut className="w-2.5 h-2.5 shrink-0" />
                 </button>
                 
                 <button
                   onClick={() => setDisplayZoom(1.0)}
                   className={cn(
-                    "flex px-1 lg:px-1.5 py-0.5 rounded-md transition-all items-center justify-center font-black text-[8px] lg:text-[10px] cursor-pointer text-center select-none",
+                    "flex px-1 py-0 rounded-md transition-all items-center justify-center font-black text-[9px] cursor-pointer text-center select-none",
                     theme === 'dark'
                       ? "text-slate-200 hover:text-white hover:bg-slate-700"
-                      : "text-teal-800 hover:text-teal-955 hover:bg-teal-100"
+                      : "text-teal-800 hover:text-teal-950 hover:bg-teal-100"
                   )}
                   title={t.zoomReset}
                 >
@@ -3695,14 +6872,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 <button
                   onClick={() => setDisplayZoom(prev => Math.min(1.3, parseFloat((prev + 0.05).toFixed(2))))}
                   className={cn(
-                    "p-1 sm:p-1 rounded-full transition-all flex items-center justify-center font-bold cursor-pointer border hover:scale-105 active:scale-95 shadow-2xs",
+                    "p-0.5 rounded-full transition-all flex items-center justify-center font-bold cursor-pointer border hover:scale-105 active:scale-95 shadow-2xs",
                     theme === 'dark' 
                       ? "bg-slate-700 hover:bg-slate-600 text-white border-slate-600" 
                       : "bg-white hover:bg-teal-100 text-teal-700 border-teal-200"
                   )}
                   title={t.zoomIn}
                 >
-                  <ZoomIn className="w-2.5 h-2.5 lg:w-3 lg:h-3 shrink-0" />
+                  <ZoomIn className="w-2.5 h-2.5 shrink-0" />
                 </button>
               </div>
             </div>
@@ -3711,14 +6888,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
 
 
-            <div className={cn("hidden sm:block h-10 w-px mx-2", theme === 'dark' ? "bg-slate-800" : "bg-purple-100")} />
-            <div className="flex items-center gap-2 sm:gap-4 group">
-              <div className="text-right hidden sm:block">
+            <div className={cn("hidden xl:block h-7 w-px mx-1.5", theme === 'dark' ? "bg-slate-800" : "bg-purple-100")} />
+            <div className="hidden sm:flex items-center gap-2 sm:gap-4 group">
+              <div className="text-right hidden xl:block">
                 <p className={cn("text-xs font-black leading-none transition-colors", theme === 'dark' ? "text-white" : "text-purple-900")}>{user?.displayName || 'Admin'}</p>
                 <p className={cn("text-[10px] mt-1 font-bold transition-colors", theme === 'dark' ? "text-slate-500" : "text-purple-300")}>{user?.email?.split('@')[0]}</p>
               </div>
               <div className={cn(
-                "w-8 h-8 sm:w-12 sm:h-12 border-2 sm:border-[3px] rounded-2xl flex items-center justify-center shadow-lg overflow-hidden transition-all group-hover:scale-110",
+                "w-7 h-7 sm:w-8 sm:h-8 border-2 rounded-xl flex items-center justify-center shadow-lg overflow-hidden transition-all group-hover:scale-110",
                 theme === 'dark' ? "bg-slate-800 border-slate-700 shadow-black/40" : "bg-purple-100 border-white shadow-purple-100"
               )}>
                 {user?.photoURL ? <img src={user.photoURL} referrerPolicy="no-referrer" alt="" /> : <span className={cn("text-[10px] sm:text-base font-black", theme === 'dark' ? "text-slate-400" : "text-purple-500")}>AI</span>}
@@ -3727,7 +6904,32 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           </div>
         </header>
 
-        <div className={cn("flex-1 overflow-auto p-2 pb-24 sm:p-4 lg:p-6 transition-colors duration-500 bg-transparent relative z-10")}>
+        {pullY > 0 && (
+          <div className="fixed left-1/2 -translate-x-1/2 z-30 sm:hidden pointer-events-none" style={{ top: 72 + pullY * 0.3, opacity: Math.min(1, pullY / 56) }}>
+            <div className="h-8 w-8 rounded-full bg-white shadow-md border border-purple-100 flex items-center justify-center">
+              <RefreshCw className={cn("w-4 h-4", pullY >= 56 ? "text-pink-500" : "text-purple-500")} style={{ transform: 'rotate(' + pullY * 4 + 'deg)' }} />
+            </div>
+          </div>
+        )}
+        <div
+          className={cn("flex-1 overflow-auto overscroll-y-contain p-2 pb-24 sm:p-4 sm:pb-24 lg:p-6 lg:pb-24 xl:pb-6 transition-colors duration-500 bg-transparent relative z-10")}
+          onTouchStart={(e) => {
+            if (window.innerWidth >= 640) return;
+            pullStart.current = e.currentTarget.scrollTop <= 0 ? e.touches[0].clientY : null;
+          }}
+          onTouchMove={(e) => {
+            if (pullStart.current === null) return;
+            const dy = e.touches[0].clientY - pullStart.current;
+            if (dy > 0 && e.currentTarget.scrollTop <= 0) setPullY(Math.min(dy * 0.5, 80));
+            else setPullY(0);
+          }}
+          onTouchEnd={() => {
+            if (pullStart.current !== null && pullY >= 56 && !loading) handleRefreshClick();
+            pullStart.current = null;
+            setPullY(0);
+          }}
+          onTouchCancel={() => { pullStart.current = null; setPullY(0); }}
+        >
           {/* Live status check banners - Show on critical emergency fallback (when no cache is available and only mock data is shown) only */}
           {data?.isMock && (
             <motion.div 
@@ -3806,64 +7008,56 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             {activeTab === 'overview' ? (
               <motion.div 
                 key="overview"
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.02 }}
-                className="flex flex-col gap-6 pb-10"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="flex flex-col gap-4 sm:gap-5 pb-10"
               >
                 {/* Stats Cards Row */}
-                <section className="grid grid-cols-3 gap-1.5 sm:gap-6">
+                <section className="grid grid-cols-3 gap-2.5 sm:gap-5">
                   {[
                     { label: t.totalEntries, value: rows.length.toLocaleString(), color: "purple", trend: "+12.5% this week" },
                     { label: t.columnsView, value: headers.length, color: "sky", trend: "Awaiting Validation" },
                     { label: t.syncLatency, value: "1.2s", color: "emerald", trend: "Optimization: Optimal" },
                   ].map((stat, i) => (
-                    <motion.div 
-                      key={i} 
-                      whileHover={{ scale: 1.025, y: -4 }}
-                      transition={{ type: "spring", stiffness: 300, damping: 20 }}
+                    <motion.div
+                      key={i}
+                      whileHover={{ y: -3, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } }}
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
                       className={cn(
-                        "p-2 sm:p-6 rounded-2xl sm:rounded-[2.5rem] border transition-all hover:shadow-xl hover:border-purple-350 dark:hover:border-purple-850 group flex flex-col justify-between relative overflow-hidden cursor-pointer",
-                        theme === 'dark' 
-                          ? "bg-slate-900 border-slate-800 shadow-purple-500/5" 
-                          : "bg-white border-slate-100 shadow-sm shadow-slate-200/50"
+                        "px-2.5 py-3 sm:px-4 sm:py-5 rounded-2xl flex flex-col items-center justify-between text-center gap-2 min-h-[140px] sm:min-h-[190px] lg:min-h-[210px] transition-all relative overflow-hidden border group hover:shadow-md",
+                        stat.color === 'purple' ? "hover:border-purple-300" : stat.color === 'sky' ? "hover:border-sky-300" : "hover:border-emerald-300",
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
                       )}
                     >
-                      {/* Premium Edge Glass Reflective Shimmer */}
-                      <span className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/10 to-transparent translate-x-[-150%] group-hover:translate-x-[150%] transition-transform duration-1000 ease-out pointer-events-none" />
-
-                      <div>
-                        <p className={cn("text-[6.5px] sm:text-[9px] font-black uppercase tracking-tight sm:tracking-[0.2em] mb-1 sm:mb-4 transition-colors truncate", theme === 'dark' ? "text-slate-600 group-hover:text-purple-400" : "text-slate-400 group-hover:text-purple-300")}>{stat.label}</p>
-                        <p className={cn(
-                          "text-sm sm:text-[45px] font-black group-hover:scale-105 origin-left transition-transform",
-                          stat.color === 'purple' ? (theme === 'dark' ? "text-purple-400" : "text-purple-900") : 
-                          stat.color === 'sky' ? (theme === 'dark' ? "text-sky-400" : "text-sky-900") : 
-                          (theme === 'dark' ? "text-emerald-400" : "text-emerald-900")
-                        )}>{stat.value}</p>
-                      </div>
-                      <div className={cn(
-                        "mt-1 sm:mt-4 text-[6px] sm:text-[9px] font-black uppercase inline-block px-1 sm:px-2.5 py-0.5 sm:py-1 rounded-full truncate self-start max-w-full z-10", 
-                        stat.color === 'purple' ? "bg-purple-500/10 text-purple-500" : 
-                        stat.color === 'sky' ? "bg-sky-500/10 text-sky-500" : "bg-emerald-500/10 text-emerald-500"
-                      )}>
-                        {stat.trend}
-                      </div>
+                      
+                      <span className={cn("relative text-[8px] sm:text-[10px] font-bold uppercase tracking-wide sm:tracking-[0.16em] max-w-full truncate", stat.color === 'purple' ? "text-purple-500" : stat.color === 'sky' ? "text-sky-500" : "text-emerald-500")}>{stat.label}</span>
+                      <motion.span
+                        className={cn(
+                          "relative text-5xl sm:text-7xl lg:text-8xl font-extrabold leading-none tracking-tight tabular-nums",
+                          stat.color === 'purple' ? (theme === 'dark' ? "text-purple-300" : "text-purple-900") :
+                          stat.color === 'sky' ? (theme === 'dark' ? "text-sky-300" : "text-sky-900") :
+                          (theme === 'dark' ? "text-emerald-300" : "text-emerald-900")
+                        )}
+                      >{stat.value}</motion.span>
+                      <span className={cn("relative text-[8px] sm:text-[10px] font-bold max-w-full truncate", stat.color === 'purple' ? "text-purple-400" : stat.color === 'sky' ? "text-sky-400" : "text-emerald-400")}>{stat.trend}</span>
                     </motion.div>
                   ))}
                 </section>
 
                 {/* 📌 Dynamic Quick Portals / ระบบอำนวยความสะดวกด่วน */}
-                <section className="grid grid-cols-2 gap-3 sm:gap-6">
+                <section className="grid grid-cols-2 gap-3 sm:gap-5">
                   {/* Class Attendance check attendance portal card */}
                   <motion.div
-                    whileHover={{ scale: 1.025, y: -4 }}
+                    whileHover={{ y: -4, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } }}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => {
                       triggerHaptic();
                       window.open('https://jvservice.jv.ac.th/login', '_blank');
                     }}
                     className={cn(
-                      "p-4 sm:p-8 rounded-[2rem] sm:rounded-[2.5rem] border cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
+                      "p-4 sm:p-6 rounded-2xl sm:rounded-3xl border cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
                       theme === 'dark' 
                         ? "bg-slate-900 border-slate-800 shadow-emerald-500/5 hover:border-emerald-500/30" 
                         : "bg-emerald-50/25 border-emerald-100/50 hover:bg-emerald-50/40 hover:border-emerald-300 shadow-sm shadow-slate-200/50"
@@ -3871,8 +7065,8 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   >
                     <div className="flex items-center gap-3 sm:gap-6 z-10 text-left">
                       <div className={cn(
-                        "w-10 h-10 sm:w-16 sm:h-16 rounded-[1.5rem] sm:rounded-[2rem] flex items-center justify-center border shadow-3xs group-hover:scale-105 transition-transform shrink-0",
-                        theme === 'dark' ? "bg-emerald-950/40 border-emerald-900/30" : "bg-emerald-55/40 border-emerald-120/40"
+                        "w-11 h-11 sm:w-16 sm:h-16 rounded-2xl sm:rounded-3xl flex items-center justify-center group-hover:scale-105 transition-transform shrink-0",
+                        theme === 'dark' ? "bg-emerald-500/15" : "bg-emerald-100/70"
                       )}>
                         <UserCheck className="w-5 h-5 sm:w-8 sm:h-8 text-emerald-500" />
                       </div>
@@ -3887,7 +7081,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                     </div>
                     <div className={cn(
                       "hidden md:flex w-10 h-10 rounded-full items-center justify-center border transition-all group-hover:translate-x-1 shrink-0",
-                      theme === 'dark' ? "border-slate-800 text-slate-500" : "border-slate-205 text-slate-400"
+                      theme === 'dark' ? "border-slate-800 text-slate-500" : "border-slate-200 text-slate-400"
                     )}>
                       <ExternalLink className="w-4 h-4" />
                     </div>
@@ -3895,14 +7089,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                   {/* Evaluation form portal card */}
                   <motion.div
-                    whileHover={{ scale: 1.025, y: -4 }}
+                    whileHover={{ y: -4, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } }}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => {
                       triggerHaptic();
-                      window.open('https://docs.google.com/forms/d/e/1FAIpQLSe628rtut8UPPXGjydQ7hiEYa5OxCkhqFRAMgWdQBcMcJe0ew/viewform?usp=header', '_blank');
+                      openEvaluationForm();
                     }}
                     className={cn(
-                      "p-4 sm:p-8 rounded-[2rem] sm:rounded-[2.5rem] border cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
+                      "p-4 sm:p-6 rounded-2xl sm:rounded-3xl border cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
                       theme === 'dark' 
                         ? "bg-slate-900 border-slate-800 shadow-rose-500/5 hover:border-rose-500/30" 
                         : "bg-rose-50/25 border-rose-100/50 hover:bg-rose-50/40 hover:border-rose-300 shadow-sm shadow-slate-200/50"
@@ -3910,8 +7104,8 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   >
                     <div className="flex items-center gap-3 sm:gap-6 z-10 text-left">
                       <div className={cn(
-                        "w-10 h-10 sm:w-16 sm:h-16 rounded-[1.5rem] sm:rounded-[2rem] flex items-center justify-center border shadow-3xs group-hover:scale-105 transition-transform shrink-0",
-                        theme === 'dark' ? "bg-rose-950/40 border-rose-900/30" : "bg-rose-55/40 border-rose-120/40"
+                        "w-11 h-11 sm:w-16 sm:h-16 rounded-2xl sm:rounded-3xl flex items-center justify-center group-hover:scale-105 transition-transform shrink-0",
+                        theme === 'dark' ? "bg-rose-500/15" : "bg-rose-100/70"
                       )}>
                         <NotebookPen className="w-5 h-5 sm:w-8 sm:h-8 text-rose-500" />
                       </div>
@@ -3926,7 +7120,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                     </div>
                     <div className={cn(
                       "hidden md:flex w-10 h-10 rounded-full items-center justify-center border transition-all group-hover:translate-x-1 shrink-0",
-                      theme === 'dark' ? "border-slate-800 text-slate-500" : "border-slate-205 text-slate-400"
+                      theme === 'dark' ? "border-slate-800 text-slate-500" : "border-slate-200 text-slate-400"
                     )}>
                       <ExternalLink className="w-4 h-4" />
                     </div>
@@ -3938,10 +7132,10 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                 {/* Daily Activity & Activity Count Grouped */}
                 {viewMode === 'teacher' && (
-                  <section className="grid grid-cols-1 md:grid-cols-[1.1fr_0.9fr] gap-2">
+                  <section className="grid grid-cols-1 md:grid-cols-2 items-stretch gap-3 sm:gap-5">
                     {/* Daily Activity Block */}
                     <div className={cn(
-                      "p-3 sm:p-4 rounded-[2rem] border transition-all flex flex-col justify-between h-full gap-3",
+                      "p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border transition-all flex flex-col justify-between h-full gap-3",
                       theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-white border-slate-100 shadow-sm shadow-slate-200/20"
                     )}>
                       <div className="flex items-center justify-between mb-1">
@@ -3954,10 +7148,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             </p>
                           </div>
                         </div>
-                        <input
-                          type="date"
+                        <MiniDatePicker dark={theme === 'dark'} lang={lang}
                           value={selectedDailyDate || ''}
-                          onChange={(e) => setSelectedDailyDate(e.target.value)}
+                          onChange={(v) => setSelectedDailyDate(v)}
                           className={cn(
                             "text-[7.6px] px-3 py-1.5 rounded-2xl border font-extrabold outline-none transition-all cursor-pointer shadow-sm",
                             theme === 'dark' 
@@ -3993,24 +7186,80 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           </div>
                         )}
                       </div>
+                      {missingEvalInfo && missingEvalInfo.total > 0 && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setShowMissingDetail(v => !v)}
+                            className={cn(
+                              "w-full flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[8px] font-black transition-all",
+                              missingEvalInfo.missing.length === 0
+                                ? (theme === 'dark' ? "bg-emerald-950/30 border-emerald-900/50 text-emerald-300" : "bg-emerald-50 border-emerald-200 text-emerald-700")
+                                : (theme === 'dark' ? "bg-slate-800 border-slate-700 text-purple-300 hover:border-purple-500" : "bg-purple-50/60 border-purple-100 text-purple-700 hover:border-purple-300")
+                            )}
+                          >
+                            <span>
+                              {missingEvalInfo.missing.length === 0
+                                ? (lang === 'th' ? 'ประเมินครบตามตารางสอน (' + missingEvalInfo.done.length + '/' + missingEvalInfo.total + ')' : 'All scheduled teachers evaluated (' + missingEvalInfo.done.length + '/' + missingEvalInfo.total + ')')
+                                : (lang === 'th' ? 'ยังไม่ถูกประเมิน ' + missingEvalInfo.missing.length + ' จาก ' + missingEvalInfo.total + ' คน — กดดูรายละเอียด' : 'Not yet evaluated: ' + missingEvalInfo.missing.length + ' of ' + missingEvalInfo.total + ' — tap for details')}
+                            </span>
+                            <span aria-hidden="true">{showMissingDetail ? '▲' : '▼'}</span>
+                          </button>
+                          {showMissingDetail && (
+                            <div className={cn("mt-1.5 space-y-1.5 rounded-xl border p-2 text-[8px]", theme === 'dark' ? "border-slate-800 bg-slate-950/40 text-slate-300" : "border-slate-200 bg-slate-50/60 text-slate-600")}>
+                              {missingEvalInfo.all.map((x, idx) => (
+                                <div key={`${x.name}-${idx}`} className="flex flex-col gap-0.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-black">{x.name}</span>
+                                    <span className={cn("font-black", x.done ? "text-emerald-600" : "text-purple-600")}>
+                                      {x.done ? (lang === 'th' ? 'ประเมินแล้ว' : 'Evaluated') : (lang === 'th' ? 'ยังไม่ประเมิน' : 'Not evaluated')}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {x.slots.map((s, i) => (
+                                      <span key={i} className={cn("px-1.5 py-0.5 rounded-md border font-bold", theme === 'dark' ? "border-slate-700 bg-slate-900" : "border-slate-200 bg-white")}>
+                                        {(lang === 'th' ? 'คาบ ' : 'P') + s.p}{s.co ? ' · ' + s.co : ''}{s.c ? ' · ' + s.c : ''}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Activity Count Block (10% smaller) */}
                     <div className={cn(
-                      "p-2.5 sm:p-3.5 rounded-[1.8rem] border transition-all flex flex-col justify-between h-full gap-2.5",
+                      "p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border transition-all flex flex-col justify-between h-full gap-2.5",
                       theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-white border-slate-100 shadow-sm shadow-slate-200/20"
                     )}>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <Activity className="w-3.5 h-3.5 text-purple-500" />
-                          <div>
-                            <h3 className={cn("text-[10px] font-black uppercase tracking-widest", theme === 'dark' ? "text-white" : "text-slate-900")}>{t.activityCount}</h3>
-                            <p className={cn("text-[7.5px] font-bold uppercase tracking-tight", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>{t.teacherActivity}</p>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-1.5">
+                        <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
+                          <div className="flex items-center gap-2 sm:gap-1.5 min-w-0">
+                            <div className={cn("w-7 h-7 sm:w-auto sm:h-auto rounded-xl sm:rounded-none flex items-center justify-center shrink-0", theme === 'dark' ? "bg-purple-500/10 sm:bg-transparent" : "bg-purple-50 sm:bg-transparent")}>
+                              <Activity className="w-3.5 h-3.5 text-purple-500" />
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className={cn("text-[10px] font-black uppercase tracking-widest truncate", theme === 'dark' ? "text-white" : "text-slate-900")}>{t.activityCount}</h3>
+                              <p className={cn("text-[7.5px] font-bold uppercase tracking-tight truncate", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>{t.teacherActivity}</p>
+                            </div>
+                          </div>
+
+                          {/* Mobile: clean right-aligned evaluation counter opposite title */}
+                          <div className="sm:hidden flex flex-col items-end leading-none shrink-0 pl-2">
+                            <span className="text-base font-black tabular-nums text-purple-600 dark:text-purple-400">
+                              {trackerTeacherActivityData.reduce((sum, item) => sum + item.count, 0)}
+                            </span>
+                            <span className="text-[7px] font-black text-purple-400 dark:text-purple-500 uppercase tracking-widest mt-0.5">
+                              {t.evaluations}
+                            </span>
                           </div>
                         </div>
                         
                         <div className={cn(
-                          "flex p-0.5 rounded-full border self-start sm:self-auto",
+                          "grid grid-cols-4 sm:flex w-full sm:w-auto gap-0.5 sm:gap-0 p-0.5 rounded-xl sm:rounded-full border",
                           theme === 'dark' ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200 shadow-sm"
                         )}>
                           {(['Today', 'Weekly', 'Monthly', 'All'] as const).map((filter) => (
@@ -4018,7 +7267,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                               key={filter}
                               onClick={() => setTrackerTimeFilter(filter)}
                               className={cn(
-                                "px-2 py-0.5 text-[7.5px] font-black rounded-full transition-all whitespace-nowrap",
+                                "px-1.5 sm:px-2 py-1.5 sm:py-0.5 text-[8.5px] sm:text-[7.5px] font-black rounded-lg sm:rounded-full transition-all whitespace-nowrap truncate",
                                 trackerTimeFilter === filter
                                   ? (theme === 'dark' ? "bg-fuchsia-600 text-white shadow-sm" : "bg-white text-fuchsia-600 shadow-sm")
                                   : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-400 hover:text-fuchsia-600")
@@ -4035,7 +7284,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           value={selectedTrackerTeacher}
                           onChange={(e) => setSelectedTrackerTeacher(e.target.value)}
                           className={cn(
-                            "w-[48%] xs:w-[55%] sm:flex-1 px-1.5 sm:px-2.5 py-1 rounded-2xl border text-[8px] xs:text-[9px] sm:text-[10.5px] font-bold outline-none transition-all shadow-sm truncate",
+                            "w-full sm:flex-1 h-8 sm:h-auto px-2.5 py-1 rounded-xl sm:rounded-2xl border text-[9.5px] sm:text-[10.5px] font-bold outline-none transition-all shadow-sm truncate",
                             theme === 'dark' 
                               ? "bg-slate-800 border-slate-700 text-white focus:border-amber-500" 
                               : "bg-amber-50/50 border-amber-200 text-amber-900 focus:border-amber-400 focus:ring-4 focus:ring-amber-500/5"
@@ -4047,14 +7296,52 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           ))}
                         </select>
 
-                        <div className="flex-1 xs:flex-initial flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1 bg-purple-50 dark:bg-purple-950/25 rounded-xl border border-purple-100 dark:border-purple-900/40 shadow-sm shrink-0 min-w-0">
-                          <span className="text-[9px] sm:text-[10px] font-black text-purple-600 dark:text-purple-400 shrink-0">
+                        <div className="hidden sm:flex flex-1 items-center justify-center gap-1.5 px-2.5 py-1 bg-purple-50 dark:bg-purple-950/25 rounded-xl border border-purple-100 dark:border-purple-900/40 shadow-sm shrink-0 min-w-0">
+                          <span className="text-[10px] font-black tabular-nums text-purple-600 dark:text-purple-400 shrink-0">
                              {trackerTeacherActivityData.reduce((sum, item) => sum + item.count, 0)}
                           </span>
-                          <span className="text-[7px] sm:text-[7.5px] font-black text-purple-400 dark:text-purple-500 uppercase tracking-widest truncate whitespace-nowrap">
+                          <span className="text-[7.5px] font-black text-purple-400 dark:text-purple-500 uppercase tracking-widest truncate whitespace-nowrap">
                             {t.evaluations}
                           </span>
                         </div>
+                      </div>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setShowTrackerDetail(v => !v)}
+                          className={cn(
+                            "w-full flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[8px] font-black transition-all",
+                            theme === 'dark' ? "bg-slate-800 border-slate-700 text-purple-300 hover:border-purple-500" : "bg-purple-50/60 border-purple-100 text-purple-700 hover:border-purple-300"
+                          )}
+                        >
+                          <span>{lang === 'th' ? 'ดูรายละเอียดตามผู้ประเมินและครูต่างชาติ' : 'Details by evaluator and foreign teacher'}</span>
+                          <span aria-hidden="true">{showTrackerDetail ? '▲' : '▼'}</span>
+                        </button>
+                        {showTrackerDetail && (
+                          <div className={cn("mt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border p-2", theme === 'dark' ? "border-slate-800 bg-slate-950/40" : "border-slate-200 bg-slate-50/60")}>
+                            {([
+                              { title: lang === 'th' ? 'ตามผู้ประเมิน' : 'By evaluator', items: trackerBreakdown.byEval },
+                              { title: lang === 'th' ? 'ตามครูต่างชาติ' : 'By foreign teacher', items: trackerBreakdown.byForeign },
+                            ]).map(group => (
+                              <div key={group.title} className="space-y-1">
+                                <p className={cn("text-[8px] font-black uppercase tracking-wide", theme === 'dark' ? "text-slate-400" : "text-slate-500")}>{group.title}</p>
+                                {group.items.length === 0 ? (
+                                  <p className="text-[8px] italic text-slate-400">{t.noActivity}</p>
+                                ) : group.items.map((it, idx) => (
+                                  <div key={`${it.name}-${idx}`} className="space-y-0.5">
+                                    <div className={cn("flex justify-between gap-2 text-[8px] font-bold", theme === 'dark' ? "text-slate-300" : "text-slate-600")}>
+                                      <span className="truncate">{getCleanTeacherName(it.name)}</span>
+                                      <span className="shrink-0 font-black text-purple-600">{it.count}</span>
+                                    </div>
+                                    <div className={cn("h-1.5 rounded-full overflow-hidden", theme === 'dark' ? "bg-slate-800" : "bg-slate-200")}>
+                                      <div className="h-full rounded-full bg-purple-500" style={{ width: Math.round((it.count / group.items[0].count) * 100) + '%' }} />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </section>
@@ -4066,27 +7353,189 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   <section>
                     {/* Performance Radar Chart */}
                     <div className={cn(
-                      "w-full p-6 sm:p-8 rounded-[2.5rem] sm:rounded-[3.5rem] border transition-all flex flex-col items-center relative overflow-hidden",
+                      "w-full p-6 sm:p-8 rounded-2xl sm:rounded-3xl border transition-all flex flex-col items-center relative overflow-hidden",
                       theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-white border-slate-100 shadow-sm shadow-slate-200/20"
                     )}>
                       <div className={cn("absolute top-0 right-0 w-32 h-32 rounded-full -mr-16 -mt-16 blur-2xl pointer-events-none opacity-20", theme === 'dark' ? "bg-purple-500/10" : "bg-purple-500/10")} />
                       
                       <div className="w-full relative z-10">
-                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-8">
-                          <div className="flex items-center gap-3">
-                            <div className={cn("w-10 h-10 rounded-2xl flex items-center justify-center", theme === 'dark' ? "bg-slate-800" : "bg-purple-50")}>
+                        {isPhoneBento ? (() => {
+                          const bentoTile = cn(
+                            'rounded-2xl border p-2.5 transition-colors',
+                            theme === 'dark'
+                              ? 'bg-slate-800/70 border-slate-700/70'
+                              : 'bg-white/85 border-purple-100/90 shadow-xs shadow-purple-200/20'
+                          );
+                          const bentoLabel = cn(
+                            'text-[8px] font-black uppercase tracking-wider mb-1.5 block',
+                            theme === 'dark' ? 'text-slate-400' : 'text-purple-400'
+                          );
+                          const teacherOptions = Array.from(new Set(rows.map(r => String(r[coTeacherIdx] || '').trim()).filter(Boolean))).sort();
+                          const timeItems: { id: 'Today' | 'Weekly' | 'Monthly' | 'All'; short: string }[] = [
+                            { id: 'Today', short: t.today },
+                            { id: 'Weekly', short: lang === 'th' ? 'สัปดาห์' : 'Week' },
+                            { id: 'Monthly', short: lang === 'th' ? 'เดือน' : 'Month' },
+                            { id: 'All', short: t.all },
+                          ];
+                          const viewItems = [
+                            { id: 'both', fullTh: 'แสดงทั้งหมด', fullEn: 'Show Both' },
+                            { id: 'overall', fullTh: 'โอเวอร์ออล', fullEn: 'Overall Score' },
+                            { id: 'barchart', fullTh: 'กราฟแท่ง', fullEn: 'Bar Chart' },
+                          ] as const;
+
+                          const renderTimeRow = () => (
+                            <div className={cn('grid grid-cols-4 gap-1 p-0.5 rounded-xl', theme === 'dark' ? 'bg-slate-900/70' : 'bg-slate-50/90')}>
+                              {timeItems.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => setRadarTimeFilter(item.id)}
+                                  className={cn(
+                                    'py-1.5 px-1 text-[9px] font-black rounded-lg transition-all whitespace-nowrap truncate',
+                                    radarTimeFilter === item.id
+                                      ? (theme === 'dark' ? 'bg-[#8b6ff0] text-white shadow-xs' : 'bg-white text-violet-600 shadow-xs')
+                                      : (theme === 'dark' ? 'text-slate-400' : 'text-slate-500')
+                                  )}
+                                >
+                                  {item.short}
+                                </button>
+                              ))}
+                            </div>
+                          );
+
+                          const renderTimeGrid2x2 = () => (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {timeItems.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => setRadarTimeFilter(item.id)}
+                                  className={cn(
+                                    'py-2 px-1.5 text-[9.5px] font-black rounded-xl transition-all whitespace-nowrap truncate cursor-pointer',
+                                    radarTimeFilter === item.id
+                                      ? (theme === 'dark' ? 'bg-[#2E1F4F] text-[#DDD6FE] shadow-xs' : 'bg-[#EFE5FF] text-[#6D28D9] shadow-2xs')
+                                      : (theme === 'dark' ? 'bg-slate-900/70 text-slate-300' : 'bg-slate-100/80 text-slate-600')
+                                  )}
+                                >
+                                  {item.short}
+                                </button>
+                              ))}
+                            </div>
+                          );
+
+                          const renderViewTabs = () => (
+                            <div className={cn('grid grid-cols-3 gap-1 p-0.5 rounded-xl', theme === 'dark' ? 'bg-slate-900/70' : 'bg-slate-50/90')}>
+                              {viewItems.map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setRadarDisplayMode(opt.id as any)}
+                                  className={cn(
+                                    'py-1.5 px-1 text-[9px] font-black rounded-lg transition-all whitespace-nowrap truncate',
+                                    radarDisplayMode === opt.id
+                                      ? (theme === 'dark' ? 'bg-teal-600 text-white shadow-xs' : 'bg-white text-teal-600 shadow-xs')
+                                      : (theme === 'dark' ? 'text-slate-400' : 'text-slate-500')
+                                  )}
+                                >
+                                  {lang === 'th' ? opt.fullTh : opt.fullEn}
+                                </button>
+                              ))}
+                            </div>
+                          );
+
+                          const renderTeacherSelect = () => (
+                            <select
+                              value={selectedRadarTeacher}
+                              onChange={(e) => setSelectedRadarTeacher(e.target.value)}
+                              className={cn(
+                                'w-full px-2.5 rounded-xl border text-[10px] font-black outline-none transition-all cursor-pointer h-[32px] truncate',
+                                theme === 'dark'
+                                  ? 'bg-slate-900/80 border-slate-700 text-white focus:border-rose-500'
+                                  : 'bg-rose-50/60 border-rose-200/80 text-rose-700 focus:border-rose-400'
+                              )}
+                            >
+                              <option value="All">{t.allTeachers || 'All Persons'}</option>
+                              {teacherOptions.map(name => (
+                                <option key={name} value={name}>{getCleanTeacherName(String(name))}</option>
+                              ))}
+                            </select>
+                          );
+
+                          return (
+                            <div className="mb-6 space-y-3">
+                              {/* Title Row */}
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className={cn("w-9 h-9 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-slate-800" : "bg-purple-50")}>
+                                  <BarChart3 className={cn("w-4 h-4", theme === 'dark' ? "text-purple-400" : "text-purple-600")} />
+                                </div>
+                                <div className="min-w-0">
+                                  <h3 className={cn("text-xs font-black uppercase tracking-wider truncate", theme === 'dark' ? "text-white" : "text-slate-900")}>{t.performanceRadar}</h3>
+                                  <p className="text-[8px] font-black uppercase text-slate-400 tracking-tight truncate">{viewMode === 'teacher' ? 'Teaching Quality Overview' : 'Foreign Teacher Evaluation'}</p>
+                                </div>
+                              </div>
+
+                              {/* Hero Pudding Bento (Portrait & Landscape) — open transparent stage with realistic base shadow */}
+                              {isPhoneLandscape ? (
+                                <div className="grid grid-cols-[118px_minmax(0,1fr)] gap-2.5 items-stretch">
+                                  <div className="flex items-center justify-center overflow-visible">
+                                    <PuddingCompanion dark={theme === 'dark'} lang={lang} className="w-[114px] h-[114px] -my-2" />
+                                  </div>
+                                  <div className="flex flex-col gap-2 min-w-0">
+                                    <div className="grid grid-cols-[1.45fr_1fr] gap-2 items-stretch">
+                                      <div className={cn(bentoTile, 'flex flex-col justify-center')}>{renderTimeRow()}</div>
+                                      <div className={cn(bentoTile, 'flex flex-col justify-center')}>{renderTeacherSelect()}</div>
+                                    </div>
+                                    <div className={bentoTile}>{renderViewTabs()}</div>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-[minmax(0,0.95fr)_minmax(0,1.25fr)] gap-2.5 items-stretch">
+                                    <div className="flex items-center justify-center overflow-visible">
+                                      <PuddingCompanion dark={theme === 'dark'} lang={lang} className="w-[146px] h-[146px] -my-2" />
+                                    </div>
+                                    <div className="flex flex-col gap-2.5 min-w-0">
+                                      <div className={bentoTile}>
+                                        <span className={bentoLabel}>{lang === 'th' ? 'ช่วงเวลา' : 'Period'}</span>
+                                        {renderTimeGrid2x2()}
+                                      </div>
+                                      <div className={bentoTile}>
+                                        {renderTeacherSelect()}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className={bentoTile}>{renderViewTabs()}</div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })() : (
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-4 sm:gap-y-3.5 xl:flex xl:flex-row xl:items-center xl:justify-between xl:gap-4 mb-6 sm:mb-7">
+                          {/* Title */}
+                          <div className="col-start-1 row-start-1 flex items-center gap-3 min-w-0">
+                            <div className={cn("w-10 h-10 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-slate-800" : "bg-purple-50")}>
                               <BarChart3 className={cn("w-5 h-5", theme === 'dark' ? "text-purple-400" : "text-purple-600")} />
                             </div>
-                            <div>
+                            <div className="min-w-0">
                               <h3 className={cn("text-sm font-black uppercase tracking-widest", theme === 'dark' ? "text-white" : "text-slate-900")}>{t.performanceRadar}</h3>
                               <p className={cn("text-[8px] font-black uppercase text-slate-400 mt-0.5 tracking-tight")}>{viewMode === 'teacher' ? 'Teaching Quality Overview' : 'Foreign Teacher Evaluation'}</p>
                             </div>
                           </div>
-                          
-                          <div className="flex flex-wrap items-center gap-3">
+
+                          {/* Decorative interactive pudding: compact top-right companion on iPad; hidden on desktop */}
+                          <div className="col-start-2 row-start-1 row-span-2 sm:row-span-1 xl:hidden flex items-center justify-center justify-self-end self-center shrink-0">
+                            <PuddingCompanion
+                              dark={theme === 'dark'}
+                              lang={lang}
+                              className="w-[132px] h-[132px] sm:w-[88px] sm:h-[88px] md:w-[96px] md:h-[96px] -my-3 sm:-my-3.5 md:-my-4 -mr-2 sm:-mr-1"
+                            />
+                          </div>
+
+                          {/* Filter Controls: strictly 1 balanced full-width row on iPad (sm..lg), inline row on desktop (xl+) */}
+                          <div className="col-start-1 row-start-2 sm:col-span-2 xl:order-2 xl:ml-auto flex flex-wrap sm:flex-nowrap items-center gap-2 md:gap-2.5 min-w-0">
                             {/* Date Filter */}
                             <div className={cn(
-                              "flex p-0.5 rounded-full border",
+                              "flex p-0.5 rounded-full border shrink-0",
                               theme === 'dark' ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200 shadow-sm"
                             )}>
                               {(['Today', 'Weekly', 'Monthly', 'All'] as const).map((filter) => (
@@ -4094,7 +7543,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                   key={filter}
                                   onClick={() => setRadarTimeFilter(filter)}
                                   className={cn(
-                                    "px-2.5 py-1 text-[8px] font-black rounded-full transition-all whitespace-nowrap",
+                                    "px-2 md:px-2.5 py-1 text-[8px] font-black rounded-full transition-all whitespace-nowrap",
                                     radarTimeFilter === filter
                                       ? (theme === 'dark' ? "bg-indigo-600 text-white shadow-sm" : "bg-white text-indigo-600 shadow-sm")
                                       : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-400 hover:text-indigo-600")
@@ -4107,7 +7556,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                             {/* View Mode Toggle: Overall vs Bar Chart */}
                             <div className={cn(
-                              "flex p-0.5 rounded-full border",
+                              "flex p-0.5 rounded-full border shrink-0",
                               theme === 'dark' ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200 shadow-sm"
                             )}>
                               {[
@@ -4119,7 +7568,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                   key={option.id}
                                   onClick={() => setRadarDisplayMode(option.id as any)}
                                   className={cn(
-                                    "px-2.5 py-1 text-[8px] font-black rounded-full transition-all whitespace-nowrap",
+                                    "px-2 md:px-2.5 py-1 text-[8px] font-black rounded-full transition-all whitespace-nowrap",
                                     radarDisplayMode === option.id
                                       ? (theme === 'dark' ? "bg-teal-600 text-white shadow-sm" : "bg-white text-teal-600 shadow-sm")
                                       : (theme === 'dark' ? "text-slate-500 hover:text-slate-300" : "text-slate-400 hover:text-teal-600")
@@ -4135,7 +7584,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                               value={selectedRadarTeacher}
                               onChange={(e) => setSelectedRadarTeacher(e.target.value)}
                               className={cn(
-                                "px-3 rounded-full border text-[8px] font-black outline-none transition-all shadow-sm cursor-pointer h-[26px] min-w-[110px]",
+                                "px-2.5 md:px-3 rounded-full border text-[8px] font-black outline-none transition-all shadow-sm cursor-pointer h-[26px] min-w-[100px] md:min-w-[120px] max-w-[155px] md:max-w-[190px] truncate sm:ml-auto xl:ml-0 shrink-0",
                                 theme === 'dark' 
                                   ? "bg-slate-800 border-slate-700 text-white focus:border-rose-500" 
                                   : "bg-rose-50/50 border-rose-200 text-rose-700 focus:border-rose-400 focus:ring-4 focus:ring-rose-500/5"
@@ -4148,6 +7597,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             </select>
                           </div>
                         </div>
+                        )}
                       </div>
                       
                       <div className="w-full relative z-10">
@@ -4160,7 +7610,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 radarDisplayMode === 'overall' ? "max-w-lg mx-auto min-h-[320px]" : "lg:w-[350px] shrink-0",
                                 theme === 'dark' 
                                   ? "bg-slate-950/40 border-slate-800" 
-                                  : "bg-slate-50/70 border-slate-150/50"
+                                  : "bg-slate-50/70 border-slate-100/50"
                               )}>
                                 <div className="space-y-4">
                                   <div>
@@ -4221,11 +7671,12 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                             {/* Right Pillar: Horizontal Bar Chart */}
                             {(radarDisplayMode === 'both' || radarDisplayMode === 'barchart') && (
-                              <div className="w-full lg:flex-1 h-[320px] min-w-0">
+                              <div className="w-full lg:flex-1 h-[250px] sm:h-[285px] lg:h-[320px] min-w-0">
                                 <ResponsiveContainer width="100%" height="100%">
                                   <BarChart 
                                     data={aspectPerformanceData} 
                                     layout="vertical"
+                                    onMouseLeave={() => setHoveredAspectIndex(null)}
                                     margin={{ 
                                       top: 5, 
                                       right: isMobile ? 15 : 30, 
@@ -4250,32 +7701,62 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                     />
                                     <Tooltip 
                                       cursor={{ fill: 'transparent' }}
-                                      contentStyle={{ 
-                                        borderRadius: '1.25rem', 
-                                        border: 'none', 
-                                        background: theme === 'dark' ? '#1e293b' : '#ffffff',
-                                        boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)',
-                                        fontSize: '10px',
-                                        fontWeight: 900,
-                                        padding: '12px'
+                                      allowEscapeViewBox={{ x: false, y: false }}
+                                      wrapperStyle={{
+                                        maxWidth: isMobile ? 'calc(100% - 12px)' : '280px',
+                                        zIndex: 40,
+                                        pointerEvents: 'none',
                                       }}
-                                      formatter={(value: number) => [`${value} / 10`, 'Score']}
+                                      content={({ active, payload }) => {
+                                        if (!active || !payload || !payload.length) return null;
+                                        const item = payload[0]?.payload;
+                                        const scoreVal = payload[0]?.value;
+                                        if (!item) return null;
+                                        return (
+                                          <div
+                                            className={cn(
+                                              "rounded-xl border shadow-lg px-3 py-2 sm:px-3.5 sm:py-2.5 max-w-[210px] sm:max-w-[270px] whitespace-normal break-words",
+                                              theme === 'dark'
+                                                ? "bg-slate-900/95 border-slate-700/80 text-slate-100"
+                                                : "bg-white/95 border-purple-100/80 text-slate-800"
+                                            )}
+                                          >
+                                            <p className="text-[10px] sm:text-[11px] font-black leading-snug whitespace-normal break-words">
+                                              {item.full || item.subject}
+                                            </p>
+                                            <div className="mt-1.5 flex items-center gap-1.5 text-[10px] sm:text-[11px] font-black tabular-nums">
+                                              <span
+                                                className="inline-block w-2 h-2 rounded-full shrink-0"
+                                                style={{ backgroundColor: item.activeColor || item.color }}
+                                              />
+                                              <span className={theme === 'dark' ? "text-slate-400" : "text-slate-500"}>Score :</span>
+                                              <span style={{ color: item.activeColor || item.color }}>{scoreVal} / 10</span>
+                                            </div>
+                                          </div>
+                                        );
+                                      }}
                                     />
                                     <Bar 
                                       dataKey="A" 
-                                      radius={[0, 10, 10, 0]} 
-                                      barSize={24}
+                                      radius={(isMobile || isPhoneLandscape) ? [0, 6, 6, 0] : (isTablet ? [0, 8, 8, 0] : [0, 10, 10, 0])} 
+                                      barSize={(isMobile || isPhoneLandscape) ? 12 : (isTablet ? 15 : 22)}
                                       animationDuration={1500}
+                                      onMouseEnter={(_data, idx) => setHoveredAspectIndex(idx)}
+                                      onMouseLeave={() => setHoveredAspectIndex(null)}
                                     >
-                                      {aspectPerformanceData.map((entry, index) => (
-                                        <Cell 
-                                          key={`cell-${index}`} 
-                                          fill={entry.color} 
-                                          cursor="pointer"
-                                          className="cursor-pointer hover:opacity-75 transition-all"
-                                          onClick={() => setSelectedAspectDetail(entry)}
-                                        />
-                                      ))}
+                                      {aspectPerformanceData.map((entry, index) => {
+                                        const isHighlighted = hoveredAspectIndex === index || selectedAspectDetail?.idx === entry.idx;
+                                        return (
+                                          <Cell 
+                                            key={`cell-${index}`} 
+                                            fill={isHighlighted ? entry.activeColor : entry.softColor}
+                                            fillOpacity={hoveredAspectIndex !== null && !isHighlighted ? 0.7 : 1}
+                                            cursor="pointer"
+                                            style={{ transition: 'fill 200ms ease, fill-opacity 200ms ease' }}
+                                            onClick={() => setSelectedAspectDetail(entry)}
+                                          />
+                                        );
+                                      })}
                                     </Bar>
                                   </BarChart>
                                 </ResponsiveContainer>
@@ -4283,9 +7764,25 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             )}
                           </div>
                         ) : (
-                          <div className="h-[320px] w-full flex flex-col items-center justify-center opacity-30">
-                            <Zap className="w-12 h-12 mb-4 animate-bounce" />
-                            <p className="text-xs font-black uppercase tracking-widest">{t.noActivity || 'No Data Available'}</p>
+                          <div className="h-[320px] w-full flex flex-col items-center justify-center gap-3 select-none">
+                            <div
+                              className={cn(
+                                "w-14 h-14 rounded-full flex items-center justify-center border",
+                                theme === 'dark'
+                                  ? "bg-white/[0.04] border-white/[0.08] text-slate-400"
+                                  : "bg-slate-900/[0.03] border-slate-900/[0.07] text-slate-400"
+                              )}
+                            >
+                              <Inbox className="w-6 h-6" strokeWidth={1.6} />
+                            </div>
+                            <p
+                              className={cn(
+                                "text-xs font-semibold tracking-wider uppercase",
+                                theme === 'dark' ? "text-slate-400" : "text-slate-400"
+                              )}
+                            >
+                              {t.noActivity || 'No Data Available'}
+                            </p>
                           </div>
                         )}
                       </div>
@@ -4347,7 +7844,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 {/* Score pill */}
                                 <div className={cn(
                                   "p-5 rounded-[2rem] flex flex-col items-center justify-center border",
-                                  theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50 border-slate-150/60"
+                                  theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50 border-slate-100/60"
                                 )}>
                                   <span className={cn(
                                     "text-[10px] uppercase font-black tracking-widest block mb-1",
@@ -4365,7 +7862,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                   </div>
                                   <span className={cn(
                                     "text-[10px] font-extrabold mt-2 px-3 py-1 rounded-full border",
-                                    theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-305" : "bg-white border-slate-100 text-slate-600"
+                                    theme === 'dark' ? "bg-slate-900 border-slate-800 text-slate-300" : "bg-white border-slate-100 text-slate-600"
                                   )}>
                                     {lang === 'th' ? 'ระดับ:' : 'Grade:'} {getRatingLabel(selectedAspectDetail.A, lang)}
                                   </span>
@@ -4374,7 +7871,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 {/* Total Evaluations */}
                                 <div className={cn(
                                   "p-5 rounded-[2rem] flex flex-col items-center justify-center border",
-                                  theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50 border-slate-150/60"
+                                  theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50 border-slate-100/60"
                                 )}>
                                   <span className={cn(
                                     "text-[10px] uppercase font-black tracking-widest block mb-1",
@@ -4451,7 +7948,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                           key={itemIdx}
                                           className={cn(
                                             "p-4 rounded-2xl border transition-all text-xs space-y-3 relative group/eval",
-                                            theme === 'dark' ? "bg-slate-950/20 border-slate-800 hover:border-slate-700" : "bg-slate-50/50 border-slate-150/40 hover:bg-slate-50"
+                                            theme === 'dark' ? "bg-slate-950/20 border-slate-800 hover:border-slate-700" : "bg-slate-50/50 border-slate-100/40 hover:bg-slate-50"
                                           )}
                                         >
                                           <div className="flex justify-between items-start gap-2">
@@ -4511,14 +8008,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                             <div className="flex flex-wrap gap-1 items-center mt-2 pt-2 border-t border-slate-100/35 dark:border-slate-900/30">
                                               {['👍', '❤️', '😄', '🎉', '😮', '😢'].map(emoji => {
                                                 const emojiReactions = reactions.filter(
-                                                  r => r.targetId === String(cRowNum) && r.targetType === 'comment' && r.emoji === emoji
+                                                  r => r.targetId === getCommentTargetId(cRowNum) && r.targetType === 'comment' && r.emoji === emoji
                                                 );
                                                 const hasReacted = emojiReactions.some(r => r.userId === user?.uid);
                                                 if (emojiReactions.length === 0) return null;
                                                 return (
                                                   <button
                                                     key={emoji}
-                                                    onClick={() => toggleReaction(String(cRowNum), 'comment', emoji)}
+                                                    onClick={() => toggleReaction(getCommentTargetId(cRowNum), 'comment', emoji)}
                                                     className={cn(
                                                       "flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold border transition-all active:scale-95",
                                                       hasReacted
@@ -4539,16 +8036,16 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                                 </button>
                                                 <div className={cn(
                                                   "absolute bottom-full left-0 mb-1 hidden group-hover/comm-emo:flex items-center gap-1 p-1 rounded-full border shadow-lg z-20 transition-all",
-                                                  theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-150 shadow-slate-200"
+                                                  theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-100 shadow-slate-200"
                                                 )}>
                                                   {['👍', '❤️', '😄', '🎉', '😮', '😢'].map(emoji => {
                                                     const hasReacted = reactions.some(
-                                                      r => r.targetId === String(cRowNum) && r.targetType === 'comment' && r.emoji === emoji && r.userId === user?.uid
+                                                      r => r.targetId === getCommentTargetId(cRowNum) && r.targetType === 'comment' && r.emoji === emoji && r.userId === user?.uid
                                                     );
                                                     return (
                                                       <button
                                                         key={emoji}
-                                                        onClick={() => toggleReaction(String(cRowNum), 'comment', emoji)}
+                                                        onClick={() => toggleReaction(getCommentTargetId(cRowNum), 'comment', emoji)}
                                                         className={cn(
                                                           "w-5 h-5 flex items-center justify-center rounded-full text-[10px] transition-transform hover:scale-125 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95",
                                                           hasReacted ? "bg-purple-100/50 dark:bg-purple-950/30" : ""
@@ -4600,41 +8097,41 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 )}
 
                 {/* AI-Driven Advisor & Strengths Section */}
-                <section className="relative overflow-hidden w-full p-6 sm:p-8 rounded-[2.5rem] sm:rounded-[3.5rem] border transition-all flex flex-col bg-slate-900/10 dark:bg-slate-900/40 border-purple-100 dark:border-purple-900/20 shadow-xs">
+                <section className="relative overflow-hidden w-full p-4 sm:p-8 rounded-2xl sm:rounded-3xl border transition-all flex flex-col bg-slate-900/10 dark:bg-slate-900/40 border-purple-100 dark:border-purple-900/20 shadow-xs">
                   {/* Glowing neon bg decoration */}
                   <div className="absolute top-0 right-0 w-64 h-64 bg-fuchsia-500/10 dark:bg-fuchsia-500/5 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20 opacity-40 animate-pulse" />
                   <div className="absolute bottom-0 left-0 w-48 h-48 bg-purple-500/10 dark:bg-purple-500/5 rounded-full blur-2xl pointer-events-none -ml-16 -mb-16 opacity-30" />
 
                   <div className="relative z-10 w-full">
-                    <div className="flex flex-col min-[500px]:flex-row min-[500px]:items-center justify-between gap-4 mb-6">
-                      <div className="flex items-center gap-3">
-                        <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center shadow-md shrink-0", theme === 'dark' ? "bg-slate-800 border border-slate-700 text-fuchsia-400" : "bg-purple-50 text-purple-600 border border-purple-100")}>
-                          <Sparkles className="w-5 h-5 text-fuchsia-500" />
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={cn("w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl flex items-center justify-center shadow-md shrink-0", theme === 'dark' ? "bg-slate-800 border border-slate-700 text-fuchsia-400" : "bg-purple-50 text-purple-600 border border-purple-100")}>
+                          <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-fuchsia-500" />
                         </div>
-                        <div>
-                          <h3 className={cn("text-xs sm:text-sm font-black uppercase tracking-widest", theme === 'dark' ? "text-white" : "text-purple-950")}>
+                        <div className="min-w-0">
+                          <h3 className={cn("text-xs sm:text-sm font-black uppercase tracking-widest truncate", theme === 'dark' ? "text-white" : "text-purple-950")}>
                             {lang === 'th' ? 'วิเคราะห์จุดเด่นและคำแนะนำ' : 'Strengths & Recommendations'}
                           </h3>
-                          <p className={cn("text-[8.5px] font-black uppercase tracking-wide mt-1.5", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
+                          <p className={cn("text-[8.5px] font-black uppercase tracking-wide mt-1", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
                             {lang === 'th' ? 'เจาะลึกศักยภาพและแนวทางการพัฒนารายบุคคล' : 'Tailored professional coaching, pedagogical advice, and strengths discovery'}
                           </p>
                         </div>
                       </div>
 
-                      {/* Display current selected teacher info */}
-                      <div className="flex flex-wrap items-center gap-2.5 self-start">
-                        <span className={cn("text-[9px] font-black uppercase tracking-wider py-1.5 px-3 rounded-full border shadow-2xs", theme === 'dark' ? "bg-slate-950/40 border-slate-800 text-slate-300" : "bg-white border-slate-150 text-slate-600")}>
-                          {lang === 'th' ? 'เป้าหมาย:' : 'Target:'} <strong className="text-purple-605 dark:text-purple-400 font-black">{selectedRadarTeacher === 'All' ? (lang === 'th' ? 'ครูทุกคน' : 'All Teachers') : selectedRadarTeacher}</strong>
+                      {/* Desktop/Tablet: Target badge + Analyze CTA */}
+                      <div className="hidden sm:flex flex-wrap items-center gap-2.5 shrink-0">
+                        <span className={cn("text-[9px] font-black uppercase tracking-wider py-1.5 px-3 rounded-full border shadow-2xs", theme === 'dark' ? "bg-slate-950/40 border-slate-800 text-slate-300" : "bg-white border-slate-100 text-slate-600")}>
+                          {lang === 'th' ? 'เป้าหมาย:' : 'Target:'} <strong className="text-purple-600 dark:text-purple-400 font-black">{selectedRadarTeacher === 'All' ? (lang === 'th' ? 'ครูทุกคน' : 'All Teachers') : selectedRadarTeacher}</strong>
                         </span>
                         
                         <button
                           onClick={runAiAnalysis}
                           disabled={isAiAnalyzing || aspectPerformanceData.length === 0}
                           className={cn(
-                            "px-4 py-2 font-black text-[10px] sm:text-xs rounded-2xl flex items-center gap-2 transition-all active:scale-95 disabled:opacity-40 select-none shadow-md cursor-pointer",
+                            "px-4 py-2 font-black text-xs rounded-2xl flex items-center gap-2 transition-all active:scale-95 disabled:opacity-40 select-none shadow-md cursor-pointer",
                             theme === 'dark' 
-                              ? "bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white shadow-fuchsia-900/30" 
-                              : "bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-700 hover:to-fuchsia-700 text-white shadow-purple-200"
+                              ? "bg-purple-600 hover:bg-purple-500 text-white shadow-purple-950/30" 
+                              : "bg-purple-600 hover:bg-purple-700 text-white shadow-purple-200"
                           )}
                         >
                           <Sparkles className={cn("w-3.5 h-3.5 animate-pulse", isAiAnalyzing && "animate-spin")} />
@@ -4643,20 +8140,31 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                       </div>
                     </div>
 
-                    {/* Filter selection for role */}
-                    <div className="flex flex-wrap items-center gap-3 mb-5 pb-5 border-b border-purple-100/10 dark:border-slate-800/40">
-                      <span className={cn("text-[10px] sm:text-xs font-black uppercase tracking-wider", theme === 'dark' ? "text-slate-400" : "text-purple-950")}>
-                        {lang === 'th' ? 'มุมมองผู้เสนอแนะ:' : 'Analysis Perspective:'}
-                      </span>
-                      <div className="inline-flex p-1 rounded-2xl bg-purple-500/5 dark:bg-slate-950/40 border border-purple-100/10 gap-1">
+                    {/* Controls Bar: Mobile full-width structured stack / Desktop inline row */}
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 mb-4 sm:mb-5 pb-4 sm:pb-5 border-b border-purple-100/20 dark:border-slate-800/40">
+                      {/* Label row: on mobile shows Perspective label (left) + Target pill (right) */}
+                      <div className="flex items-center justify-between gap-2 sm:w-auto">
+                        <span className={cn("text-[9.5px] sm:text-xs font-black uppercase tracking-wider shrink-0", theme === 'dark' ? "text-slate-400" : "text-purple-950")}>
+                          {lang === 'th' ? 'มุมมองผู้เสนอแนะ:' : 'Analysis Perspective:'}
+                        </span>
+                        <span className={cn("sm:hidden text-[8.5px] font-black uppercase tracking-wider py-1 px-2.5 rounded-full border shadow-2xs truncate max-w-[56%]", theme === 'dark' ? "bg-slate-950/50 border-slate-800 text-slate-300" : "bg-white/90 border-purple-100 text-slate-600")}>
+                          {lang === 'th' ? 'เป้าหมาย:' : 'Target:'} <strong className="text-purple-600 dark:text-purple-400 font-black">{selectedRadarTeacher === 'All' ? (lang === 'th' ? 'ครูทุกคน' : 'All Teachers') : selectedRadarTeacher}</strong>
+                        </span>
+                      </div>
+
+                      {/* Segmented Toggle: full-width 50/50 grid on mobile, inline on sm+ */}
+                      <div className={cn(
+                        "grid grid-cols-2 sm:inline-flex w-full sm:w-auto p-1 rounded-xl sm:rounded-full border gap-1",
+                        theme === 'dark' ? "bg-slate-950/50 border-slate-800/80" : "bg-white/75 border-purple-200/60 shadow-2xs"
+                      )}>
                         <button
                           type="button"
                           onClick={() => setAiRoleFilter('foreign')}
                           className={cn(
-                            "px-4 py-1.5 rounded-xl font-bold text-[10px] sm:text-xs transition-all cursor-pointer",
+                            "px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg sm:rounded-full font-bold text-[10px] sm:text-xs transition-all cursor-pointer text-center truncate",
                             aiRoleFilter === 'foreign'
                               ? (theme === 'dark' ? "bg-purple-600/40 text-purple-200 border border-purple-500/20 shadow-xs" : "bg-purple-600 text-white shadow-sm")
-                              : (theme === 'dark' ? "text-slate-450 hover:text-slate-200" : "text-purple-600 hover:text-purple-800")
+                              : (theme === 'dark' ? "text-slate-400 hover:text-slate-200" : "text-purple-600 hover:text-purple-800")
                           )}
                         >
                           {lang === 'th' ? 'ในฐานะครูต่างชาติ' : 'As Foreign Teacher'}
@@ -4665,15 +8173,30 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           type="button"
                           onClick={() => setAiRoleFilter('coteacher')}
                           className={cn(
-                            "px-4 py-1.5 rounded-xl font-bold text-[10px] sm:text-xs transition-all cursor-pointer",
+                            "px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg sm:rounded-full font-bold text-[10px] sm:text-xs transition-all cursor-pointer text-center truncate",
                             aiRoleFilter === 'coteacher'
                               ? (theme === 'dark' ? "bg-purple-600/40 text-purple-200 border border-purple-500/20 shadow-xs" : "bg-purple-600 text-white shadow-sm")
-                              : (theme === 'dark' ? "text-slate-450 hover:text-slate-200" : "text-purple-600 hover:text-purple-800")
+                              : (theme === 'dark' ? "text-slate-400 hover:text-slate-200" : "text-purple-600 hover:text-purple-800")
                           )}
                         >
                           {lang === 'th' ? 'ในฐานะครูสอนร่วม' : 'As Thai Co-teacher'}
                         </button>
                       </div>
+
+                      {/* Mobile Primary CTA: full-width centered button directly below perspective */}
+                      <button
+                        onClick={runAiAnalysis}
+                        disabled={isAiAnalyzing || aspectPerformanceData.length === 0}
+                        className={cn(
+                          "sm:hidden w-full py-2.5 px-4 font-black text-xs rounded-xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-40 select-none shadow-md cursor-pointer",
+                          theme === 'dark'
+                            ? "bg-purple-600 hover:bg-purple-500 text-white shadow-purple-950/30"
+                            : "bg-purple-600 hover:bg-purple-700 text-white shadow-purple-200"
+                        )}
+                      >
+                        <Sparkles className={cn("w-3.5 h-3.5 animate-pulse", isAiAnalyzing && "animate-spin")} />
+                        {isAiAnalyzing ? (lang === 'th' ? 'ระบบกำลังวิเคราะห์...' : 'Analyzing with AI...') : (lang === 'th' ? 'วิเคราะห์ด้วย AI' : 'Analyze with AI')}
+                      </button>
                     </div>
 
                     {/* AI Output Result Box */}
@@ -4700,7 +8223,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                         </div>
                       ) : aiAnalysis ? (
                         <div className="space-y-4 max-h-[500px] overflow-y-auto pr-2 custom-scrollbar text-left font-semibold">
-                          <div className="flex items-center justify-between border-b pb-2 mb-2 dark:border-slate-850">
+                          <div className="flex items-center justify-between border-b pb-2 mb-2 dark:border-slate-800">
                             <span className="text-[9.5px] font-black text-fuchsia-500 dark:text-fuchsia-400 uppercase tracking-widest flex items-center gap-1.5">
                               <Sparkles className="w-3 h-3 text-fuchsia-500 animate-spin-slow" />
                               {lang === 'th' ? 'รายงานการวิเคราะห์จากระบบปัญญาประดิษฐ์' : 'Pedagogical feedback report from AI advisor'}
@@ -4762,9 +8285,16 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                               return (
                                 <p 
                                   key={idx} 
-                                  className={cn("text-xs leading-relaxed py-1 font-semibold", theme === 'dark' ? "text-slate-300" : "text-slate-750")}
-                                  dangerouslySetInnerHTML={{ __html: trimmed.replace(/\*\*(.*?)\*\*/g, '<strong class="text-purple-950 dark:text-fuchsia-300 font-black">$1</strong>') }}
-                                />
+                                  className={cn("text-xs leading-relaxed py-1 font-semibold", theme === 'dark' ? "text-slate-300" : "text-slate-700")}
+                                >
+                                  {trimmed.split(/\*\*(.*?)\*\*/g).map((part, pIdx) =>
+                                    pIdx % 2 === 1 ? (
+                                      <strong key={pIdx} className="text-purple-950 dark:text-fuchsia-300 font-black">{part}</strong>
+                                    ) : (
+                                      part
+                                    )
+                                  )}
+                                </p>
                               );
                             })}
                           </div>
@@ -4775,10 +8305,10 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           <p className={cn("text-xs font-black", theme === 'dark' ? "text-slate-400" : "text-purple-900/60")}>
                             {lang === 'th' ? 'ยังไม่ได้เริ่มการวิเคราะห์ด้วยระบบ AI สำหรับผู้สอนนี้' : 'No pedagogical report compiled yet for this selection.'}
                           </p>
-                          <p className="text-[10px] mt-1.5 font-bold text-slate-400 leading-relaxed max-w-[400px]">
+                          <p className="text-[10px] mt-1.5 font-bold text-slate-400 leading-relaxed max-w-[340px]">
                             {lang === 'th' 
-                              ? `คลิกปุ่ม "วิเคราะห์ด้วย AI" เพื่อสร้างรายงานจุดเด่น (Strengths) และคำแนะนำเชิงปฏิบัติ (Actionable Advice) รายบุคคล มีสถิติความคิดเห็นสะสม ${teacherCommentsForAI.length} ข้อความ`
-                              : `Click the "Analyze with AI" button to retrieve immediate professional coaching insights from Gemini. Active comments: ${teacherCommentsForAI.length}`}
+                              ? `กด "วิเคราะห์ด้วย AI" เพื่อดูจุดเด่นและคำแนะนำ · ${teacherCommentsForAI.length} ความคิดเห็น`
+                              : `Tap "Analyze with AI" for coaching insights · ${teacherCommentsForAI.length} comments`}
                           </p>
                         </div>
                       )}
@@ -4790,7 +8320,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
 
 
-                <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
                   <div className={cn(
                     "p-5 rounded-[2.5rem] shadow-sm flex flex-col lg:col-span-2 transition-colors",
                     theme === 'dark' ? "bg-slate-900 border border-slate-800" : "bg-white border border-slate-100 shadow-slate-200/50"
@@ -4853,14 +8383,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                         <div className="flex flex-wrap gap-1 items-center mt-3 pt-2.5 border-t border-slate-100/30 dark:border-slate-900/30">
                                           {['👍', '❤️', '😄', '🎉', '😮', '😢'].map(emoji => {
                                             const emojiReactions = reactions.filter(
-                                              r => r.targetId === String(cRowNum) && r.targetType === 'comment' && r.emoji === emoji
+                                              r => r.targetId === getCommentTargetId(cRowNum) && r.targetType === 'comment' && r.emoji === emoji
                                             );
                                             const hasReacted = emojiReactions.some(r => r.userId === user?.uid);
                                             if (emojiReactions.length === 0) return null;
                                             return (
                                               <button
                                                 key={emoji}
-                                                onClick={() => toggleReaction(String(cRowNum), 'comment', emoji)}
+                                                onClick={() => toggleReaction(getCommentTargetId(cRowNum), 'comment', emoji)}
                                                 className={cn(
                                                   "flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-bold border transition-all active:scale-95",
                                                   hasReacted
@@ -4881,16 +8411,16 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                             </button>
                                             <div className={cn(
                                               "absolute bottom-full left-0 mb-1 hidden group-hover/comm-emo:flex items-center gap-1 p-1 rounded-full border shadow-lg z-20 transition-all",
-                                              theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-150 shadow-slate-200"
+                                              theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-100 shadow-slate-200"
                                             )}>
                                               {['👍', '❤️', '😄', '🎉', '😮', '😢'].map(emoji => {
                                                 const hasReacted = reactions.some(
-                                                  r => r.targetId === String(cRowNum) && r.targetType === 'comment' && r.emoji === emoji && r.userId === user?.uid
+                                                  r => r.targetId === getCommentTargetId(cRowNum) && r.targetType === 'comment' && r.emoji === emoji && r.userId === user?.uid
                                                 );
                                                 return (
                                                   <button
                                                     key={emoji}
-                                                    onClick={() => toggleReaction(String(cRowNum), 'comment', emoji)}
+                                                    onClick={() => toggleReaction(getCommentTargetId(cRowNum), 'comment', emoji)}
                                                     className={cn(
                                                       "w-5 h-5 flex items-center justify-center rounded-full text-[10px] transition-transform hover:scale-125 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95",
                                                       hasReacted ? "bg-purple-100/50 dark:bg-purple-950/30" : ""
@@ -4923,25 +8453,23 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                 {/* Images Gallery Section */}
                 <section className={cn(
-                  "space-y-8 p-8 rounded-[2.5rem] border transition-all shadow-sm",
+                  "space-y-4 sm:space-y-8 p-4 sm:p-8 rounded-3xl sm:rounded-[2.5rem] border transition-all shadow-sm",
                   theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-white border-slate-100"
                 )}>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <h2 className={cn("text-2xl font-black tracking-tight flex items-center gap-4 transition-colors", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
-                        <ImageIcon className="w-8 h-8 text-emerald-500 animate-pulse" />
-                        {t.evaluationImages}
+                  <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-4">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <h2 className={cn("text-base sm:text-2xl font-black tracking-tight flex items-center gap-2 sm:gap-4 transition-colors leading-tight", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
+                        <ImageIcon className="w-5 h-5 sm:w-8 sm:h-8 text-emerald-500 shrink-0" />
+                        <span className="truncate">{t.evaluationImages}</span>
                       </h2>
-                      <p className={cn("text-xs font-bold transition-colors", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
+                      <p className={cn("text-[10px] sm:text-xs font-bold transition-colors leading-snug", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
                         {lang === 'th' ? "รูปภาพและหลักฐานจากการส่งแบบประเมินห้องเรียน" : "Images and support materials from classroom evaluations"}
                       </p>
                     </div>
                     
-                    <div className="flex h-fit items-center gap-2">
-
-
-                      <div className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-extrabold text-[10px] sm:text-xs px-4 py-2 rounded-full border border-emerald-500/20 max-w-max">
-                        {lang === 'th' ? `พบทั้งหมด ${filteredGalleryImages.length} รูป` : `Total ${filteredGalleryImages.length} images`}
+                    <div className="flex h-fit items-center gap-2 shrink-0">
+                      <div className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-extrabold text-[9.5px] sm:text-xs px-2.5 py-1 sm:px-4 sm:py-2 rounded-full border border-emerald-500/20 whitespace-nowrap tabular-nums">
+                        {lang === 'th' ? `ทั้งหมด ${filteredGalleryImages.length} รูป` : `Total ${filteredGalleryImages.length} images`}
                       </div>
                     </div>
                   </div>
@@ -4949,18 +8477,18 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   {/* Always Visible Filter Bar */}
                       {/* Filter Bar */}
                       <div className={cn(
-                        "p-6 rounded-[2rem] border transition-all flex flex-col xl:flex-row xl:items-center gap-4 shadow-sm",
+                        "p-3 sm:p-6 rounded-2xl sm:rounded-[2rem] border transition-all flex flex-col xl:flex-row xl:items-center gap-2.5 sm:gap-4 shadow-sm",
                         theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-white border-slate-100"
                       )}>
                         <div className="flex-1 relative">
-                          <Search className={cn("absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors", theme === 'dark' ? "text-slate-700" : "text-slate-300")} />
+                          <Search className={cn("absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors", theme === 'dark' ? "text-slate-700" : "text-slate-300")} />
                           <input 
                             type="text"
                             value={searchGalleryQuery}
                             onChange={(e) => setSearchGalleryQuery(e.target.value)}
                             placeholder={lang === 'th' ? "ค้นหาจากชื่อครู, ผู้ประเมิน, ความคิดเห็น..." : "Search by teacher, evaluator, comment..."}
                             className={cn(
-                              "w-full pl-12 pr-4 py-3 border rounded-xl text-xs font-bold outline-none transition-all shadow-inner",
+                              "w-full pl-9 sm:pl-12 pr-4 py-2.5 sm:py-3 border rounded-xl text-[11px] sm:text-xs font-bold outline-none transition-all shadow-inner",
                               theme === 'dark' 
                                 ? "bg-slate-950 border-slate-800 text-slate-100 placeholder:text-slate-700 focus:bg-slate-900 focus:border-indigo-500" 
                                 : "bg-white border-slate-200 text-indigo-900 placeholder:text-slate-300 focus:border-indigo-400 hover:border-indigo-300 focus:ring-4 focus:ring-indigo-500/5"
@@ -4969,25 +8497,25 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           {searchGalleryQuery && (
                             <button 
                               onClick={() => setSearchGalleryQuery('')}
-                              className="absolute right-4 top-1/2 -translate-y-1/2 text-[9px] font-black tracking-widest text-orange-500 hover:text-orange-600"
+                              className="absolute right-3.5 sm:right-4 top-1/2 -translate-y-1/2 text-[9px] font-black tracking-widest text-orange-500 hover:text-orange-600 cursor-pointer"
                             >
                               {t.clear}
                             </button>
                           )}
                         </div>
 
-                        <div className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-center w-full sm:w-auto">
+                        <div className="grid grid-cols-2 sm:flex sm:flex-row gap-2 sm:gap-4 items-stretch sm:items-center w-full sm:w-auto">
                           {/* Teacher Filter */}
-                          <div className="flex items-center gap-3 w-full sm:w-auto">
-                            <Filter className={cn("w-4 h-4 shrink-0 transition-colors", theme === 'dark' ? "text-orange-400" : "text-orange-500")} />
+                          <div className="relative flex items-center sm:gap-3 w-full sm:w-auto min-w-0">
+                            <Filter className={cn("w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 transition-colors absolute left-2.5 sm:static pointer-events-none", theme === 'dark' ? "text-orange-400" : "text-orange-500")} />
                             <select
                               value={selectedGalleryTeacher}
                               onChange={(e) => setSelectedGalleryTeacher(e.target.value)}
                               className={cn(
-                                "w-full sm:w-auto px-4 py-3 border rounded-xl text-xs font-bold outline-none cursor-pointer transition-all min-w-0 sm:min-w-[185px] shadow-sm truncate",
+                                "w-full sm:w-auto pl-7 pr-2 sm:px-4 py-2.5 sm:py-3 border rounded-xl text-[10.5px] sm:text-xs font-bold outline-none cursor-pointer transition-all min-w-0 sm:min-w-[185px] shadow-sm truncate",
                                 theme === 'dark' 
                                   ? "bg-slate-950 border-slate-800 text-slate-100 focus:bg-slate-900 focus:border-orange-500" 
-                                  : "bg-orange-50/50 hover:bg-orange-100/50 border-orange-200 text-orange-950 focus:border-orange-400 hover:border-orange-350 focus:ring-4 focus:ring-orange-500/5"
+                                  : "bg-orange-50/50 hover:bg-orange-100/50 border-orange-200 text-orange-950 focus:border-orange-400 hover:border-orange-300 focus:ring-4 focus:ring-orange-500/5"
                               )}
                             >
                               <option value="All">{lang === 'th' ? 'ครูทุกคน' : 'All Teachers'}</option>
@@ -4998,19 +8526,19 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           </div>
 
                           {/* Date Filter */}
-                          <div className="flex items-center gap-3 w-full sm:w-auto">
-                            <Calendar className={cn("w-4 h-4 shrink-0 transition-colors", theme === 'dark' ? "text-teal-400" : "text-teal-500")} />
+                          <div className="relative flex items-center sm:gap-3 w-full sm:w-auto min-w-0">
+                            <Calendar className={cn("w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 transition-colors absolute left-2.5 sm:static pointer-events-none", theme === 'dark' ? "text-teal-400" : "text-teal-500")} />
                             <select
                               value={selectedGalleryDate}
                               onChange={(e) => setSelectedGalleryDate(e.target.value)}
                               className={cn(
-                                "w-full sm:w-auto px-4 py-3 border rounded-xl text-xs font-bold outline-none cursor-pointer transition-all min-w-0 sm:min-w-[155px] shadow-sm truncate",
+                                "w-full sm:w-auto pl-7 pr-2 sm:px-4 py-2.5 sm:py-3 border rounded-xl text-[10.5px] sm:text-xs font-bold outline-none cursor-pointer transition-all min-w-0 sm:min-w-[155px] shadow-sm truncate",
                                 theme === 'dark' 
                                   ? "bg-slate-950 border-slate-800 text-slate-100 focus:bg-slate-900 focus:border-teal-500" 
-                                  : "bg-teal-50/50 hover:bg-teal-100/50 border-teal-200 text-teal-950 focus:border-teal-400 hover:border-teal-350 focus:ring-4 focus:ring-teal-500/5"
+                                  : "bg-teal-50/50 hover:bg-teal-100/50 border-teal-200 text-teal-950 focus:border-teal-400 hover:border-teal-300 focus:ring-4 focus:ring-teal-500/5"
                               )}
                             >
-                              <option value="All">{lang === 'th' ? 'กรองตามวันที่ (ทุกวัน)' : 'All Dates'}</option>
+                              <option value="All">{lang === 'th' ? 'ทุกวันที่' : 'All Dates'}</option>
                               {galleryDates.map(dStr => (
                                 <option key={dStr} value={dStr}>{dStr}</option>
                               ))}
@@ -5023,23 +8551,23 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                         /* Ask user to select filter first */
                         <motion.div 
                           layout
-                          initial={{ opacity: 0, scale: 0.98 }}
-                          animate={{ opacity: 1, scale: 1 }}
+                          initial={{ opacity: 0, y: 14 }}
+                          animate={{ opacity: 1, y: 0 }}
                           className={cn(
-                            "group p-12 rounded-[2rem] border border-dashed text-center transition-all",
+                            "group p-6 sm:p-12 rounded-2xl sm:rounded-[2rem] border border-dashed text-center transition-all",
                             theme === 'dark' ? "bg-slate-900/40 border-slate-800" : "bg-slate-50 border-slate-200"
                           )}
                         >
-                          <div className="mx-auto w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/50 flex items-center justify-center mb-4">
-                            <Filter className="w-8 h-8 text-emerald-500" />
+                          <div className="mx-auto w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/50 flex items-center justify-center mb-3 sm:mb-4">
+                            <Filter className="w-6 h-6 sm:w-8 sm:h-8 text-emerald-500" />
                           </div>
-                          <h3 className={cn("text-base font-black tracking-tight mb-1", theme === 'dark' ? "text-slate-200" : "text-purple-950")}>
-                            {lang === 'th' ? 'กรุณาเลือก ครู วันที่ หรือพิมพ์คำค้นหาเพื่อแสดงรูปภาพ' : 'Please select a teacher, date, or enter search terms to display images'}
+                          <h3 className={cn("text-sm sm:text-base font-black tracking-tight mb-1", theme === 'dark' ? "text-slate-200" : "text-purple-950")}>
+                            {lang === 'th' ? 'เลือกตัวกรองเพื่อดูรูปภาพ' : 'Select a filter to view images'}
                           </h3>
-                          <p className={cn("text-xs font-bold transition-colors max-w-sm mx-auto", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
+                          <p className={cn("text-[11px] sm:text-xs font-bold transition-colors max-w-sm mx-auto", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
                             {lang === 'th' 
-                              ? `ระบบจะแสดงรูปภาพหลักฐานการจัดการเรียนรู้หลังจากคุณเลือกกรองข้อมูลด้านบน` 
-                              : `Learning evidence images will be shown after choosing name, date, or query filters above.`}
+                              ? 'เลือกครู วันที่ หรือค้นหาด้านบน' 
+                              : 'Choose a teacher, date, or search above.'}
                           </p>
                         </motion.div>
                       ) : filteredGalleryImages.length > 0 ? (
@@ -5048,7 +8576,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             <motion.div
                               key={index}
                               layout
-                              whileHover={typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches ? { y: -6, scale: 1.02 } : undefined}
+                              whileHover={typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches ? { y: -4, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } } : undefined}
                               onClick={() => setSelectedGalleryImageItem(item)}
                               className={cn(
                                 "group cursor-pointer border rounded-[2rem] overflow-hidden transition-all shadow-sm hover:shadow-xl flex flex-col",
@@ -5109,9 +8637,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               /* Spreadsheet View */
               <motion.div 
                 key="table"
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.02 }}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="flex flex-col gap-12 pb-10"
               >
                 <div id="spreadsheet-section"></div>
@@ -5131,8 +8659,8 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-dashed pb-5 border-slate-200 dark:border-slate-800">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-purple-500 to-lime-500 flex items-center justify-center text-white shadow-md">
-                        <Activity className="w-5 h-5 animate-pulse" />
+                      <div className={cn("w-11 h-11 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-purple-500/15 text-purple-300" : "bg-purple-50 text-purple-500")}>
+                        <Activity className="w-5 h-5" />
                       </div>
                       <div>
                         <h2 className={cn("text-base font-black transition-colors", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
@@ -5210,9 +8738,21 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             headStyles: { fillColor: [16, 185, 129] }
                           });
                           
-                          doc.save(`Complete_Stats_Report.pdf`);
-                          setNotification({ type: 'success', text: lang === 'th' ? 'ส่งออกไฟล์ PDF สถิติแบบสมบูรณ์สำเร็จ!' : 'Complete PDF statistics report generated!' });
-                          setTimeout(() => setNotification(null), 3000);
+                          requestExport({
+                            filename: 'Complete_Stats_Report.pdf',
+                            blob: doc.output('blob'),
+                            title: lang === 'th' ? 'ตัวอย่างรายงานสถิติก่อนดาวน์โหลด (PDF)' : 'Statistics report preview before download (PDF)',
+                            previewRows: [
+                              ['Teacher Performance Metric', 'Statistical Value'],
+                              ['Total Teaching Observations', teacherStats.total + ' entries'],
+                              ['Average Evaluation Score', teacherStats.averageScore.toFixed(2) + ' / 10.00'],
+                              ['Most Observed Teacher', cleanTeacherTopTeacher],
+                              ['Top Evaluator (Submitter)', cleanTeacherTopEvaluator],
+                              ['Total Student Feedbacks', studentStats.total + ' entries'],
+                              ['Average Satisfaction Score', studentStats.averageScore.toFixed(2) + ' / 10.00'],
+                              ['Most Feedbacked Teacher/Subject', cleanStudentTopTeacher]
+                            ]
+                          });
                         }}
                         className={cn(
                           "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 border cursor-pointer hover:scale-[1.02] active:scale-95",
@@ -5431,71 +8971,75 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                     theme === 'dark' ? "bg-slate-900 border border-slate-800" : "bg-white border border-purple-50 shadow-slate-200/50"
                   )}
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 w-full lg:w-auto overflow-visible relative">
-                      <span className={cn("text-lg font-black transition-colors shrink-0", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
-                        {t.spreadsheetView}
-                      </span>
-                      <div className="relative group w-full sm:max-w-md">
-                        <Search className={cn("absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors", theme === 'dark' ? "text-slate-600 group-focus-within:text-lime-400" : "text-lime-500 group-focus-within:text-lime-600")} />
-                        <input 
-                          type="text" 
-                          placeholder={t.searchPlaceholder}
-                          value={filterQuery}
-                          onChange={(e) => setFilterQuery(e.target.value)}
-                          className={cn(
-                            "pl-12 pr-6 py-2.5 rounded-full text-xs font-bold outline-none w-full sm:w-80 transition-all shadow-sm",
-                            theme === 'dark' 
-                              ? "bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-700 focus:ring-4 focus:ring-lime-500/10 focus:border-lime-500/50" 
-                              : "bg-white border border-slate-150 text-lime-950 placeholder:text-lime-350 focus:ring-4 focus:ring-lime-500/5 focus:border-lime-400"
-                          )}
-                        />
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 w-full">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 flex-1 min-w-0">
+                        <span className={cn("text-lg font-black transition-colors shrink-0", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
+                          {t.spreadsheetView}
+                        </span>
+                        <div className="relative group w-full sm:max-w-xs md:max-w-sm">
+                          <Search className={cn("absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors", theme === 'dark' ? "text-slate-600 group-focus-within:text-lime-400" : "text-lime-500 group-focus-within:text-lime-600")} />
+                          <input 
+                            type="text" 
+                            placeholder={t.searchPlaceholder}
+                            value={filterQuery}
+                            onChange={(e) => setFilterQuery(e.target.value)}
+                            className={cn(
+                              "pl-12 pr-6 py-2.5 rounded-full text-xs font-bold outline-none w-full transition-all shadow-sm",
+                              theme === 'dark' 
+                                ? "bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-700 focus:ring-4 focus:ring-lime-500/10 focus:border-lime-500/50" 
+                                : "bg-white border border-slate-100 text-lime-950 placeholder:text-lime-300 focus:ring-4 focus:ring-lime-500/5 focus:border-lime-400"
+                            )}
+                          />
+                        </div>
                       </div>
 
-                      {/* Advanced filter toggler button */}
+                      {/* Advanced filter toggler button (flush right) */}
                       <button 
                         onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
                         className={cn(
-                          "flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-bold transition-all shadow-sm border cursor-pointer hover:opacity-90 active:scale-95",
+                          "ml-auto shrink-0 whitespace-nowrap flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-bold transition-all shadow-sm border cursor-pointer hover:opacity-90 active:scale-95",
                           showAdvancedFilters 
                             ? (theme === 'dark' ? "bg-purple-500/20 text-purple-400 border-purple-500/40" : "bg-purple-100 text-purple-700 border-purple-300")
                             : (theme === 'dark' ? "bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100")
                         )}
                       >
-                        <Filter className="w-3.5 h-3.5 text-lime-500" />
+                        <Filter className="w-3.5 h-3.5 text-lime-500 shrink-0" />
                         <span>{lang === 'th' ? 'ตัวกรองขั้นสูง' : 'Advanced Filters'}</span>
-                        {showAdvancedFilters ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        {showAdvancedFilters ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
                       </button>
                     </div>
 
                     {/* Indicator tags */}
-                    <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
-                      {filterQuery && (
-                        <span className="px-2.5 py-1 rounded-lg bg-lime-500/10 text-lime-500 border border-lime-500/10">
-                          {lang === 'th' ? `ค้นหาคำ: "${filterQuery}"` : `Keyword: "${filterQuery}"`}
-                        </span>
-                      )}
-                      {advTeacherFilter !== 'All' && (
-                        <span className="px-2.5 py-1 rounded-lg bg-purple-500/10 text-purple-500 border border-purple-500/10">
-                          {lang === 'th' ? `ครู: ${advTeacherFilter}` : `Teacher: ${advTeacherFilter}`}
-                        </span>
-                      )}
-                      {advClassroomFilter !== 'All' && (
-                        <span className="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-500 border border-blue-500/10">
-                          {lang === 'th' ? `ชั้นเรียน: ${advClassroomFilter}` : `Class: ${advClassroomFilter}`}
-                        </span>
-                      )}
-                      {advQualityFilter !== 'All' && (
-                        <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-500 border border-amber-500/10">
-                          {lang === 'th' ? `ระดับสัมฤทธิ์: ${advQualityFilter}` : `Rating: ${advQualityFilter}`}
-                        </span>
-                      )}
-                      {(advStartDate || advEndDate) && (
-                        <span className="px-2.5 py-1 rounded-lg bg-teal-500/10 text-teal-500 border border-teal-500/10">
-                          {lang === 'th' ? `ช่วงวันที่` : `Date Range`}
-                        </span>
-                      )}
-                    </div>
+                    {(filterQuery || advTeacherFilter !== 'All' || advClassroomFilter !== 'All' || advQualityFilter !== 'All' || advStartDate || advEndDate) && (
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
+                        {filterQuery && (
+                          <span className="px-2.5 py-1 rounded-lg bg-lime-500/10 text-lime-500 border border-lime-500/10">
+                            {lang === 'th' ? `ค้นหาคำ: "${filterQuery}"` : `Keyword: "${filterQuery}"`}
+                          </span>
+                        )}
+                        {advTeacherFilter !== 'All' && (
+                          <span className="px-2.5 py-1 rounded-lg bg-purple-500/10 text-purple-500 border border-purple-500/10">
+                            {lang === 'th' ? `ครู: ${advTeacherFilter}` : `Teacher: ${advTeacherFilter}`}
+                          </span>
+                        )}
+                        {advClassroomFilter !== 'All' && (
+                          <span className="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-500 border border-blue-500/10">
+                            {lang === 'th' ? `ชั้นเรียน: ${advClassroomFilter}` : `Class: ${advClassroomFilter}`}
+                          </span>
+                        )}
+                        {advQualityFilter !== 'All' && (
+                          <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-500 border border-amber-500/10">
+                            {lang === 'th' ? `ระดับสัมฤทธิ์: ${advQualityFilter}` : `Rating: ${advQualityFilter}`}
+                          </span>
+                        )}
+                        {(advStartDate || advEndDate) && (
+                          <span className="px-2.5 py-1 rounded-lg bg-teal-500/10 text-teal-500 border border-teal-500/10">
+                            {lang === 'th' ? `ช่วงวันที่` : `Date Range`}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Expandable Advanced Filters container */}
@@ -5520,7 +9064,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 "p-2.5 rounded-xl text-xs font-bold outline-none border cursor-pointer w-full transition-all",
                                 theme === 'dark' 
                                   ? "bg-slate-800 border-slate-700 text-slate-100 focus:border-purple-500" 
-                                  : "bg-slate-50 border-slate-150 text-slate-700 focus:border-purple-400 focus:bg-white"
+                                  : "bg-slate-50 border-slate-100 text-slate-700 focus:border-purple-400 focus:bg-white"
                               )}
                             >
                               <option value="All">{lang === 'th' ? 'ครูทั้งหมด (All Teachers)' : 'All Teachers'}</option>
@@ -5542,7 +9086,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 "p-2.5 rounded-xl text-xs font-bold outline-none border cursor-pointer w-full transition-all",
                                 theme === 'dark' 
                                   ? "bg-slate-800 border-slate-700 text-slate-100 focus:border-purple-500" 
-                                  : "bg-slate-50 border-slate-150 text-slate-700 focus:border-purple-400 focus:bg-white"
+                                  : "bg-slate-50 border-slate-100 text-slate-700 focus:border-purple-400 focus:bg-white"
                               )}
                             >
                               <option value="All">{lang === 'th' ? 'ระดับชั้นทั้งหมด (All Grade)' : 'All Grade'}</option>
@@ -5566,7 +9110,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 "p-2.5 rounded-xl text-xs font-bold outline-none border cursor-pointer w-full transition-all",
                                 theme === 'dark' 
                                   ? "bg-slate-800 border-slate-700 text-slate-100 focus:border-purple-500" 
-                                  : "bg-slate-50 border-slate-150 text-slate-700 focus:border-purple-400 focus:bg-white"
+                                  : "bg-slate-50 border-slate-100 text-slate-700 focus:border-purple-400 focus:bg-white"
                               )}
                             >
                               <option value="All">
@@ -5592,7 +9136,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 "p-2.5 rounded-xl text-xs font-bold outline-none border cursor-pointer w-full transition-all",
                                 theme === 'dark' 
                                   ? "bg-slate-800 border-slate-700 text-slate-100 focus:border-purple-500" 
-                                  : "bg-slate-50 border-slate-150 text-slate-700 focus:border-purple-400 focus:bg-white"
+                                  : "bg-slate-50 border-slate-100 text-slate-700 focus:border-purple-400 focus:bg-white"
                               )}
                             >
                               <option value="All">{lang === 'th' ? 'ระดับคุณภาพทั้งหมด' : 'All Quality Ratings'}</option>
@@ -5607,15 +9151,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                               {lang === 'th' ? 'เริ่มต้นวันที่ (Start Date)' : 'Start Date (YYYY-MM-DD)'}
                             </label>
-                            <input
-                              type="date"
+                            <MiniDatePicker dark={theme === 'dark'} lang={lang}
                               value={advStartDate}
-                              onChange={(e) => setAdvStartDate(e.target.value)}
+                              onChange={(v) => setAdvStartDate(v)}
                               className={cn(
                                 "p-2.5 rounded-xl text-xs font-bold outline-none border cursor-pointer w-full transition-all",
                                 theme === 'dark' 
                                   ? "bg-slate-800 border-slate-700 text-slate-100 focus:border-purple-500" 
-                                  : "bg-slate-50 border-slate-150 text-slate-700 focus:border-purple-400 focus:bg-white"
+                                  : "bg-slate-50 border-slate-100 text-slate-700 focus:border-purple-400 focus:bg-white"
                               )}
                             />
                           </div>
@@ -5625,15 +9168,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                               {lang === 'th' ? 'สิ้นสุดวันที่ (End Date)' : 'End Date (YYYY-MM-DD)'}
                             </label>
-                            <input
-                              type="date"
+                            <MiniDatePicker dark={theme === 'dark'} lang={lang}
                               value={advEndDate}
-                              onChange={(e) => setAdvEndDate(e.target.value)}
+                              onChange={(v) => setAdvEndDate(v)}
                               className={cn(
                                 "p-2.5 rounded-xl text-xs font-bold outline-none border cursor-pointer w-full transition-all",
                                 theme === 'dark' 
                                   ? "bg-slate-800 border-slate-700 text-slate-100 focus:border-purple-500" 
-                                  : "bg-slate-50 border-slate-150 text-slate-700 focus:border-purple-400 focus:bg-white"
+                                  : "bg-slate-50 border-slate-100 text-slate-700 focus:border-purple-400 focus:bg-white"
                               )}
                             />
                           </div>
@@ -5654,7 +9196,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             className={cn(
                               "px-5 py-2 rounded-full text-xs font-bold transition-all cursor-pointer hover:opacity-95",
                               theme === 'dark' 
-                                ? "bg-slate-800 text-slate-200 hover:bg-slate-750 hover:text-white" 
+                                ? "bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white" 
                                 : "bg-purple-50 text-purple-700 hover:bg-purple-100"
                             )}
                           >
@@ -5741,7 +9283,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                       {/* External spreadsheet link */}
                       <button 
-                        onClick={() => window.open(`https://docs.google.com/spreadsheets/d/1evNW1UcflWMYAlwB8bFkGXiLyPilTamkph1sLTVycPU`, '_blank')}
+                        onClick={() => window.open(`https://docs.google.com/spreadsheets/d/${teacherId}`, '_blank')}
                         title={lang === 'th' ? "เปิดดูบน Google Sheets รายละเอียดทั้งหมด" : "Open raw Google Sheets"}
                         className={cn(
                           "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
@@ -5843,7 +9385,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
 
                       {/* External spreadsheet link */}
                       <button 
-                        onClick={() => window.open(`https://docs.google.com/spreadsheets/d/1sUF9nS8f4zkQ9GldUVcU82q0a7Eh83jidLYBamERcI4/edit?resourcekey=&gid=959993909#gid=959993909`, '_blank')}
+                        onClick={() => window.open(`https://docs.google.com/spreadsheets/d/${studentId}/edit?resourcekey=&gid=${studentGid || ''}#gid=${studentGid || ''}`, '_blank')}
                         title={lang === 'th' ? "เปิดดูบน Google Sheets รายละเอียดทั้งหมด" : "Open raw Google Sheets"}
                         className={cn(
                           "p-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
@@ -5869,13 +9411,24 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 </motion.div>
 
               </motion.div>
+            ) : activeTab === 'fun' ? (
+              /* Entertainment Tab: bubble pop mini game */
+              <motion.div
+                key="fun"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full"
+              >
+                <BubbleGame theme={theme} lang={lang} />
+              </motion.div>
             ) : activeTab === 'scrollbar' ? (
               /* Candy Scrollbar Playground Tab */
               <motion.div 
                 key="scrollbar"
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.02 }}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="w-full"
               >
                 <CandyScrollbarPlayground theme={theme} lang={lang} />
@@ -5884,9 +9437,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               /* Class Schedule Viewer Tab */
               <motion.div 
                 key="schedule"
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.02 }}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="flex flex-col gap-12 pb-10"
               >
                 <div id="schedule-section"></div>
@@ -5896,32 +9449,66 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   onRefresh={handleRefreshClick}
                   lang={lang}
                   theme={theme}
+                  semesterId={selectedSemester.id}
                 />
+              </motion.div>
+            ) : activeTab === 'report' ? (
+              /* Individual report requests (PDF) */
+              <motion.div 
+                key="report"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <ReportPanel
+                  teacherData={teacherData}
+                  studentData={studentData}
+                  scheduleData={scheduleData}
+                  lang={lang}
+                  theme={theme}
+                  semesterLabel={semesterLabel(selectedSemester, lang)}
+                  normalizeDate={normalizeDateStr}
+                  semesters={semesters}
+                  accessToken={accessToken}
+                  currentSemesterId={selectedSemesterId}
+                />
+              </motion.div>
+            ) : activeTab === 'today' ? (
+              <motion.div key="today" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col gap-6 pb-10">
+                <TodayPanel info={missingEvalInfo} dateStr={selectedDailyDate} events={schoolEvents} theme={theme} lang={lang} onEval={() => openEvaluationForm()} onAttend={() => window.open('https://jvservice.jv.ac.th/login', '_blank')} onOpenCalendar={() => setActiveTab('calendar')} showCalendar={true} user={user} scheduleData={scheduleData} />
+              </motion.div>
+            ) : activeTab === 'calendar' ? (
+              <motion.div key="calendar" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col gap-6 pb-10">
+                <SchoolCalendarPanel events={schoolEvents} error={schoolEventsError} theme={theme} lang={lang} admin={true} user={user} />
+              </motion.div>
+            ) : activeTab === 'toolbox' && isAdminEmail(user?.email) ? (
+              <motion.div key="toolbox" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col gap-6 pb-10">
+                <AdminToolbox teacherData={teacherData} scheduleData={scheduleData} normalizeDate={normalizeDateStr} semesterLabelText={semesterLabel(selectedSemester, lang)} theme={theme} lang={lang} user={user} />
               </motion.div>
             ) : activeTab === 'honor' ? (
               /* Teacher Honor System Tab */
               <motion.div 
                 key="honor"
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.02 }}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="flex flex-col gap-12 pb-10"
               >
                 <div id="honor-section"></div>
                 <div className="flex flex-col gap-8 text-left">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
-                      <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tight flex items-center gap-3 sm:gap-4 transition-colors", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
-                        <Award className="w-7 h-7 sm:w-9 sm:h-9 text-fuchsia-500 animate-pulse shrink-0" />
-                        {lang === 'th' ? 'ทำเนียบเกียรติยศครูผู้ร่วมประเมิน' : 'Academic Evaluator Hall of Fame'}
+                      <h2 className={cn("text-xl sm:text-3xl font-black tracking-tight flex items-center gap-3 sm:gap-4 transition-colors", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
+                        <span className={cn("w-9 h-9 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-fuchsia-500/15 text-fuchsia-300" : "bg-fuchsia-50 text-fuchsia-500")}><Award className="w-5 h-5" /></span>
+                        <span className="sm:hidden">{lang === 'th' ? 'ทำเนียบเกียรติยศครู' : 'Evaluator Hall of Fame'}</span><span className="hidden sm:inline">{lang === 'th' ? 'ทำเนียบเกียรติยศครูผู้ร่วมประเมิน' : 'Academic Evaluator Hall of Fame'}</span>
                       </h2>
                       <p className={cn("text-[9px] sm:text-xs font-bold uppercase tracking-widest mt-1.5", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
-                        {lang === 'th' ? 'ระดับยศเกียรติยศวัดจากความถี่ในการกรอกแบบประเมินและนิเทศการสอนครูต่างชาติ' : 'Gameplay Honor Ranks earned based on professional teaching evaluation form completions'}
+                        <span className="sm:hidden">{lang === 'th' ? 'ระดับยศวัดจากจำนวนการประเมิน' : 'Ranks by evaluations done'}</span><span className="hidden sm:inline">{lang === 'th' ? 'ระดับยศเกียรติยศวัดจากความถี่ในการกรอกแบบประเมินและนิเทศการสอนครูต่างชาติ' : 'Gameplay Honor Ranks earned based on professional teaching evaluation form completions'}</span>
                       </p>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch">
                     {/* Left Column: Rank Framework explanation */}
                     <div className={cn(
                       "p-6 sm:p-8 rounded-[2rem] sm:rounded-[2.5rem] border flex flex-col gap-6",
@@ -5932,7 +9519,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                           {lang === 'th' ? 'ระบบระดับชั้นเกียรติยศครู' : 'Gameplay Rank Framework'}
                         </h3>
                         <p className={cn("text-[10px] sm:text-xs font-bold transition-colors leading-relaxed", theme === 'dark' ? "text-slate-400" : "text-slate-500")}>
-                          {lang === 'th' ? 'ครูผู้มีส่วนร่วมในการประเมินและสะท้อนผลการสอนอย่างสม่ำเสมอ' : 'Every supportive review completed elevates the observer across strict gameplay league ranking tiers:'}
+                          <span className="sm:hidden">{lang === 'th' ? 'ประเมินสม่ำเสมอ ระดับยิ่งสูงขึ้น' : 'More reviews, higher rank'}</span><span className="hidden sm:inline">{lang === 'th' ? 'ครูผู้มีส่วนร่วมในการประเมินและสะท้อนผลการสอนอย่างสม่ำเสมอ' : 'Every supportive review completed elevates the observer across strict gameplay league ranking tiers:'}</span>
                         </p>
                       </div>
 
@@ -5940,14 +9527,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                         {/* Legendary Rank */}
                         <div className={cn("p-4 rounded-2xl border flex items-center gap-3.5 transition-all text-left", theme === 'dark' ? "bg-purple-950/20 border-purple-500/25 text-purple-200 hover:bg-purple-950/30" : "bg-purple-50/70 border-purple-200/80 text-purple-700 hover:bg-purple-100/30 shadow-3xs")}>
                           <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 shadow-3xs", theme === 'dark' ? "bg-purple-950/60 border border-purple-800/20 text-purple-300" : "bg-purple-100/60 text-purple-600 border border-purple-200/60")}>
-                            <Award className="w-5 h-5 animate-bounce" />
+                            <Gem className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
                             <p className="text-[11px] font-black uppercase tracking-wide">
-                              🏆 Legendary
+                              Legendary
                             </p>
-                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-405 dark:text-slate-500")}>
-                              {lang === 'th' ? 'ผู้เป็นตำนานแห่งการประเมินวิชาชีพ' : 'Celestial master of pedagogical loops'}
+                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-400 dark:text-slate-500")}>
+                              <span className="sm:hidden">{lang === 'th' ? 'ตำนานแห่งการประเมิน' : 'Master of loops'}</span><span className="hidden sm:inline">{lang === 'th' ? 'ผู้เป็นตำนานแห่งการประเมินวิชาชีพ' : 'Celestial master of pedagogical loops'}</span>
                             </p>
                           </div>
                         </div>
@@ -5955,14 +9542,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                         {/* Champion Rank */}
                         <div className={cn("p-4 rounded-xl border flex items-center gap-3.5 transition-all text-left", theme === 'dark' ? "bg-amber-950/20 border-amber-500/25 text-amber-200 hover:bg-amber-950/30" : "bg-amber-50/70 border-amber-200/80 text-amber-700 hover:bg-amber-100/30 shadow-3xs")}>
                           <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-lg flex items-center justify-center shrink-0 shadow-3xs", theme === 'dark' ? "bg-amber-950/60 border border-amber-800/20 text-amber-300" : "bg-amber-100/60 text-amber-600 border border-amber-200/60")}>
-                            <Award className="w-5 h-5 animate-pulse" />
+                            <Trophy className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
                             <p className="text-[11px] font-black uppercase tracking-wide">
-                              🥇 Champion
+                              Champion
                             </p>
-                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-405 dark:text-slate-500")}>
-                              {lang === 'th' ? 'ผู้ขับเคลื่อนหลักในการสะท้อนผลลัพธ์' : 'Vanguard advocate for teacher growth'}
+                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-400 dark:text-slate-500")}>
+                              <span className="sm:hidden">{lang === 'th' ? 'ผู้ขับเคลื่อนการสะท้อนผล' : 'Growth advocate'}</span><span className="hidden sm:inline">{lang === 'th' ? 'ผู้ขับเคลื่อนหลักในการสะท้อนผลลัพธ์' : 'Vanguard advocate for teacher growth'}</span>
                             </p>
                           </div>
                         </div>
@@ -5970,29 +9557,29 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                         {/* Knight Rank */}
                         <div className={cn("p-4 rounded-xl border flex items-center gap-3.5 transition-all text-left", theme === 'dark' ? "bg-sky-950/20 border-sky-500/25 text-sky-200 hover:bg-sky-950/30" : "bg-sky-50/70 border-sky-200/80 text-sky-700 hover:bg-sky-100/30 shadow-3xs")}>
                           <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-lg flex items-center justify-center shrink-0 shadow-3xs", theme === 'dark' ? "bg-sky-950/60 border border-sky-800/20 text-sky-300" : "bg-sky-100/60 text-sky-600 border border-sky-200/60")}>
-                            <Award className="w-5 h-5" />
+                            <Shield className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
                             <p className="text-[11px] font-black uppercase tracking-wide">
-                              🥈 Knight
+                              Knight
                             </p>
-                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-405 dark:text-slate-500")}>
-                              {lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honorable evaluator protecting standards'}
+                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-400 dark:text-slate-500")}>
+                              <span className="sm:hidden">{lang === 'th' ? 'อัศวินผู้รักงานนิเทศ' : 'Standards guardian'}</span><span className="hidden sm:inline">{lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honorable evaluator protecting standards'}</span>
                             </p>
                           </div>
                         </div>
 
                         {/* Novice Rank */}
-                        <div className={cn("p-4 rounded-xl border flex items-center gap-3.5 transition-all text-left", theme === 'dark' ? "bg-emerald-950/20 border-emerald-500/25 text-emerald-200 hover:bg-emerald-950/30" : "bg-emerald-50/70 border-emerald-200/80 text-emerald-750 hover:bg-emerald-100/30 shadow-3xs")}>
+                        <div className={cn("p-4 rounded-xl border flex items-center gap-3.5 transition-all text-left", theme === 'dark' ? "bg-emerald-950/20 border-emerald-500/25 text-emerald-200 hover:bg-emerald-950/30" : "bg-emerald-50/70 border-emerald-200/80 text-emerald-700 hover:bg-emerald-100/30 shadow-3xs")}>
                           <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-lg flex items-center justify-center shrink-0 shadow-3xs", theme === 'dark' ? "bg-emerald-950/60 border border-emerald-800/20 text-emerald-300" : "bg-emerald-100/60 text-emerald-600 border border-emerald-200/60")}>
                             <Award className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
                             <p className="text-[11px] font-black uppercase tracking-wide">
-                              🥉 Novice
+                              Novice
                             </p>
-                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-405 dark:text-slate-500")}>
-                              {lang === 'th' ? 'ผู้สังเกตและเริ่มเรียนรู้สิ่งสะท้อนคิด' : 'Sentinel initiating co-evaluations'}
+                            <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-400 dark:text-slate-500")}>
+                              <span className="sm:hidden">{lang === 'th' ? 'ผู้เริ่มเรียนรู้การสะท้อนคิด' : 'Co-eval starter'}</span><span className="hidden sm:inline">{lang === 'th' ? 'ผู้สังเกตและเริ่มเรียนรู้สิ่งสะท้อนคิด' : 'Sentinel initiating co-evaluations'}</span>
                             </p>
                           </div>
                         </div>
@@ -6005,7 +9592,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                       theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-white border-purple-50 shadow-xs"
                     )}>
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <h3 className={cn("text-[10px] xs:text-[11px] sm:text-sm font-black uppercase tracking-wider", theme === 'dark' ? "text-white" : "text-purple-950")}>
+                        <h3 className={cn("text-[10px] sm:text-sm font-black uppercase tracking-wider", theme === 'dark' ? "text-white" : "text-purple-950")}>
                           {lang === 'th' ? 'อันดับสุดยอดครูนิเทศก์การจัดกิจกรรมการเรียนรู้' : 'Honorable Leaderboard & Rankings'}
                         </h3>
                         <span className="text-[7.5px] sm:text-[8.5px] font-black px-2 py-0.5 sm:px-2.5 sm:py-1 bg-fuchsia-500/10 text-fuchsia-500 rounded-full border border-fuchsia-500/20 uppercase tracking-widest self-start">
@@ -6028,31 +9615,36 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                               {honorLeaderboard.map((item, idx) => {
                                 let badgeColors = '';
                                 let tierLabel = '';
+                                let TierIcon = Award;
                                 if (item.rank === 'Legendary') {
                                   badgeColors = theme === 'dark' 
                                     ? 'bg-purple-950/55 text-purple-200 border border-purple-800/60 shadow-xs' 
                                     : 'bg-purple-50 text-purple-700 border border-purple-200';
-                                  tierLabel = '💎 Legendary';
+                                  tierLabel = 'Legendary';
+                                  TierIcon = Gem;
                                 } else if (item.rank === 'Champion') {
                                   badgeColors = theme === 'dark' 
                                     ? 'bg-amber-950/55 text-amber-200 border border-amber-800/60' 
-                                    : 'bg-amber-50 text-amber-700 border border-amber-205';
-                                  tierLabel = '🥇 Champion';
+                                    : 'bg-amber-50 text-amber-700 border border-amber-200';
+                                  tierLabel = 'Champion';
+                                  TierIcon = Trophy;
                                 } else if (item.rank === 'Knight') {
                                   badgeColors = theme === 'dark' 
                                     ? 'bg-sky-950/55 text-sky-200 border border-sky-800/60' 
-                                    : 'bg-sky-50 text-sky-700 border border-sky-205';
-                                  tierLabel = '🥈 Knight';
+                                    : 'bg-sky-50 text-sky-700 border border-sky-200';
+                                  tierLabel = 'Knight';
+                                  TierIcon = Shield;
                                 } else {
                                   badgeColors = theme === 'dark' 
                                     ? 'bg-emerald-950/55 text-emerald-300 border border-emerald-800/60' 
-                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-205';
-                                  tierLabel = '🥉 Novice';
+                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+                                  tierLabel = 'Novice';
+                                  TierIcon = Award;
                                 }
 
                                 return (
                                   <motion.tr 
-                                    key={item.name}
+                                    key={`${item.name}-${idx}`}
                                     initial={{ opacity: 0, x: -10 }}
                                     animate={{ opacity: 1, x: 0 }}
                                     transition={{ delay: Math.min(idx * 0.05, 0.5) }}
@@ -6063,17 +9655,35 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                     )}
                                   >
                                     <td className="p-2 sm:p-4 text-center font-black">
-                                      {idx + 1 === 1 ? '👑 1' : idx + 1 === 2 ? '⭐ 2' : idx + 1 === 3 ? '⭐ 3' : idx + 1}
+                                      {idx + 1 === 1 ? (
+                                        <span className="inline-flex items-center justify-center gap-1">
+                                          <Crown className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
+                                          <span>1</span>
+                                        </span>
+                                      ) : idx + 1 === 2 ? (
+                                        <span className="inline-flex items-center justify-center gap-1">
+                                          <Star className="w-3.5 h-3.5 text-amber-400 dark:text-amber-300 shrink-0" />
+                                          <span>2</span>
+                                        </span>
+                                      ) : idx + 1 === 3 ? (
+                                        <span className="inline-flex items-center justify-center gap-1">
+                                          <Star className="w-3.5 h-3.5 text-amber-400/80 dark:text-amber-300/80 shrink-0" />
+                                          <span>3</span>
+                                        </span>
+                                      ) : (
+                                        idx + 1
+                                      )}
                                     </td>
-                                    <td className="p-2 sm:p-4 font-black max-w-[70px] xs:max-w-[110px] sm:max-w-none truncate whitespace-nowrap" title={item.name}>
+                                    <td className="p-2 sm:p-4 font-black max-w-[70px] sm:max-w-none truncate whitespace-nowrap" title={item.name}>
                                       {item.name}
                                     </td>
                                     <td className="p-2 sm:p-4 text-center font-black text-blue-500 dark:text-blue-400">
-                                      {item.count} <span className="text-[7.5px] sm:text-xs text-slate-400 dark:text-slate-550 font-normal">{lang === 'th' ? 'ครั้ง' : 'subs'}</span>
+                                      {item.count} <span className="text-[7.5px] sm:text-xs text-slate-400 dark:text-slate-500 font-normal">{lang === 'th' ? 'ครั้ง' : 'subs'}</span>
                                     </td>
                                     <td className="p-2 sm:p-4 text-right">
-                                      <span className={cn("px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[7.5px] sm:text-[9px] font-black inline-block uppercase tracking-wider whitespace-nowrap", badgeColors)}>
-                                        {tierLabel}
+                                      <span className={cn("px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[7.5px] sm:text-[9px] font-black inline-flex items-center gap-1 uppercase tracking-wider whitespace-nowrap", badgeColors)}>
+                                        <TierIcon className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+                                        <span>{tierLabel}</span>
                                       </span>
                                     </td>
                                   </motion.tr>
@@ -6098,24 +9708,24 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               /* News Board View */
               <motion.div 
                 key="news"
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.02 }}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="flex flex-col gap-12 pb-10"
               >
                 <div id="news-board-section"></div>
                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-8">
                   <div className="xl:col-span-12 flex flex-col gap-8">
                     <h2 className={cn("text-3xl font-black tracking-tight flex items-center gap-4 transition-colors", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
-                      <Megaphone className="w-8 h-8 text-orange-500" />
+                      <span className={cn("w-11 h-11 rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-orange-500/15 text-orange-300" : "bg-orange-50 text-orange-500")}><Megaphone className="w-5 h-5" /></span>
                       {t.newsBoard}
                     </h2>
                     
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                      <div className="space-y-6 max-h-[600px] overflow-y-auto pr-4 custom-scrollbar">
-                        {news.map(post => (
+                      <div className={cn("space-y-6 max-h-[600px] overflow-y-auto custom-scrollbar", news.length > 0 && "pr-4")}>
+                        {news.map((post, idx) => (
                           <motion.div 
-                            key={post.id}
+                            key={post.id || `news-${idx}`}
                             layout
                             className={cn(
                               "p-5 sm:p-6 rounded-2xl sm:rounded-[2.5rem] border shadow-sm transition-all hover:shadow-lg relative",
@@ -6148,7 +9758,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                       "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border transition-all active:scale-95",
                                       hasReacted
                                         ? "bg-purple-100/85 hover:bg-purple-200 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
-                                        : "bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-150 dark:bg-slate-800/40 dark:text-slate-400 dark:border-slate-800"
+                                        : "bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-100 dark:bg-slate-800/40 dark:text-slate-400 dark:border-slate-800"
                                     )}
                                   >
                                     <span>{emoji}</span>
@@ -6162,7 +9772,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 <button className={cn(
                                   "w-7 h-7 flex items-center justify-center rounded-full text-[10px] font-bold border border-dashed transition-all active:scale-95",
                                   theme === 'dark'
-                                    ? "border-slate-800 text-slate-500 hover:text-slate-350 hover:bg-slate-800"
+                                    ? "border-slate-800 text-slate-500 hover:text-slate-300 hover:bg-slate-800"
                                     : "border-slate-200 text-slate-400 hover:text-slate-600 hover:bg-slate-100"
                                 )}>
                                   +😊
@@ -6171,7 +9781,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                 {/* Hover Panel */}
                                 <div className={cn(
                                   "absolute bottom-full left-0 mb-1 hidden group-hover/emojipanel:flex items-center gap-1.5 p-1.5 rounded-full border shadow-xl z-20 transition-all",
-                                  theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-150 shadow-slate-200"
+                                  theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-100 shadow-slate-200"
                                 )}>
                                   {['👍', '❤️', '😄', '🎉', '😮', '😢'].map(emoji => {
                                     const emojiReactions = reactions.filter(
@@ -6206,10 +9816,47 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                                  {post.createdAt instanceof Timestamp ? post.createdAt.toDate().toLocaleDateString() : 'Just now'}
                                </p>
                             </div>
+                            {(isAdminEmail(user?.email) || (!!post.authorId && post.authorId === user?.uid)) && (
+                              <div className="mt-3 pt-3 border-t border-dashed border-slate-200/40">
+                                {editNewsId === post.id ? (
+                                  <div className="flex flex-col gap-2">
+                                    <input
+                                      type="text"
+                                      maxLength={200}
+                                      value={editNewsDraft.title}
+                                      onChange={(e) => setEditNewsDraft({ ...editNewsDraft, title: e.target.value })}
+                                      className={cn("w-full px-3 py-2 rounded-xl border text-xs font-bold", theme === 'dark' ? "bg-slate-800 border-slate-700 text-slate-100" : "bg-white border-purple-200 text-purple-950")}
+                                    />
+                                    <textarea
+                                      maxLength={5000}
+                                      value={editNewsDraft.content}
+                                      onChange={(e) => setEditNewsDraft({ ...editNewsDraft, content: e.target.value })}
+                                      className={cn("w-full px-3 py-2 rounded-xl border text-xs font-bold min-h-[90px]", theme === 'dark' ? "bg-slate-800 border-slate-700 text-slate-100" : "bg-white border-purple-200 text-purple-950")}
+                                    />
+                                    <div className="flex items-center gap-3">
+                                      <button type="button" disabled={newsBusy} onClick={() => handleSaveNewsEdit(post.id)} className="text-xs font-black text-purple-600">{lang === 'th' ? 'บันทึก' : 'Save'}</button>
+                                      <button type="button" onClick={() => setEditNewsId(null)} className="text-xs font-bold text-slate-400">{lang === 'th' ? 'ยกเลิก' : 'Cancel'}</button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-3">
+                                    <button type="button" onClick={() => { setConfirmDelNewsId(null); setEditNewsId(post.id); setEditNewsDraft({ title: post.title, content: post.content }); }} className="text-xs font-bold text-purple-500">{lang === 'th' ? 'แก้ไข' : 'Edit'}</button>
+                                    {confirmDelNewsId === post.id ? (
+                                      <>
+                                        <button type="button" disabled={newsBusy} onClick={() => handleDeleteNews(post.id)} className="text-xs font-black text-rose-500">{lang === 'th' ? 'ยืนยันลบ' : 'Confirm delete'}</button>
+                                        <button type="button" onClick={() => setConfirmDelNewsId(null)} className="text-xs font-bold text-slate-400">{lang === 'th' ? 'ยกเลิก' : 'Cancel'}</button>
+                                      </>
+                                    ) : (
+                                      <button type="button" onClick={() => setConfirmDelNewsId(post.id)} className="text-xs font-bold text-slate-400 hover:text-rose-500">{lang === 'th' ? 'ลบ' : 'Delete'}</button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </motion.div>
                         ))}
                         {news.length === 0 && (
-                          <div className={cn("border border-dashed rounded-[2.5rem] p-20 text-center transition-colors", theme === 'dark' ? "bg-slate-900/50 border-slate-800" : "bg-white/50 border-slate-200")}>
+                          <div className={cn("border border-dashed rounded-[2.5rem] p-10 sm:p-20 text-center transition-colors lg:h-full flex flex-col items-center justify-center", theme === 'dark' ? "bg-slate-900/50 border-slate-800" : "bg-white/50 border-slate-200")}>
                             <Megaphone className={cn("w-12 h-12 mx-auto mb-4 transition-colors", theme === 'dark' ? "text-slate-800" : "text-slate-100")} />
                             <p className={cn("text-xs font-black uppercase tracking-widest transition-colors", theme === 'dark' ? "text-slate-800" : "text-slate-200")}>{t.noNews}</p>
                           </div>
@@ -6282,12 +9929,12 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   </div>
                 </div>
               </motion.div>
-            ) : activeTab === 'ai-chat' ? (
+            ) : activeTab === 'ai-chat' && isAdminEmail(user?.email) ? (
               <motion.div 
                 key="ai-chat"
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.02 }}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="w-full pb-10"
               >
                 <AIChatbot 
@@ -6297,6 +9944,9 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   studentData={studentData}
                   scheduleData={scheduleData}
                   news={news}
+                  semester={chatbotSemester}
+                  semesterLabel={semesterLabel(selectedSemester, lang)}
+                  semesterId={selectedSemester.id}
                 />
               </motion.div>
             ) : null}
@@ -6367,16 +10017,138 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             initial={{ opacity: 0, y: 50, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 50, scale: 0.9 }}
-            className={cn(
-              "fixed bottom-8 right-8 px-6 py-4 rounded-[2rem] shadow-2xl flex items-center gap-3 z-50 border",
-              notification.type === 'success' ? "bg-white border-emerald-100 text-emerald-600" : "bg-white border-red-100 text-red-600"
+            data-popup="true"
+            role="status"
+className={cn(
+              "fixed bottom-20 left-3 right-3 xl:bottom-6 sm:left-auto sm:right-4 sm:max-w-xs z-50 rounded-2xl border shadow-xl px-3 py-2.5 flex items-center gap-2 text-xs",
+              notification.type === 'success'
+                ? (theme === 'dark' ? "border-emerald-500/40 text-emerald-300" : "border-emerald-200 text-emerald-800")
+                : (theme === 'dark' ? "border-rose-500/40 text-rose-300" : "border-rose-300 text-rose-900")
             )}
+            style={{ backgroundColor: theme === 'dark' ? '#0f172a' : (notification.type === 'success' ? '#ecfdf5' : '#fff1f2'), opacity: 1, backdropFilter: 'none', WebkitBackdropFilter: 'none' }}
           >
-            {notification.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
-            <span className="text-sm font-black tracking-tight">{notification.text}</span>
+            {notification.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+            <span className="font-bold leading-snug break-words">{notification.text}</span>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Visible sheet-loading error (shows which sheet failed and why) */}
+      {syncErrorDetail && (
+        <div role="alert" data-popup="alert" className="fixed bottom-20 xl:bottom-6 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-md z-[9998] rounded-2xl border border-rose-300 bg-rose-50 text-rose-900 p-3 text-xs shadow-xl">
+          <div className="font-bold mb-1">{lang === 'th' ? 'โหลดข้อมูลชีทไม่สำเร็จ' : 'Could not load sheet data'}</div>
+          <div className="break-words">{syncErrorDetail}</div>
+          <button onClick={() => setSyncErrorDetail('')} className="mt-2 underline font-bold cursor-pointer">{lang === 'th' ? 'ปิด' : 'Dismiss'}</button>
+        </div>
+      )}
+
+      {/* Admin Manage Semesters Modal */}
+      {/* Manage hub: required links for everyone, admin tools for admins */}
+      {isManageHubOpen && isAdminEmail(user?.email) && createPortal(
+        <>
+          <div className="fixed inset-0 z-[9998] bg-slate-900/30 backdrop-blur-sm" onClick={() => setIsManageHubOpen(false)} />
+          <div
+            className="fixed z-[9999] left-3 right-3 top-1/2 -translate-y-1/2 sm:left-1/2 sm:right-auto sm:w-[440px] sm:-translate-x-1/2 max-h-[85vh] overflow-y-auto rounded-3xl border p-4 sm:p-5 shadow-2xl"
+            style={{ background: theme === 'dark' ? '#110d29' : '#faf5ff', borderColor: theme === 'dark' ? 'rgba(148,163,184,0.2)' : 'rgba(216,180,254,0.5)' }}
+          >
+            {(() => {
+              const th = lang === 'th';
+              const dark = theme === 'dark';
+              const evalUrl = getEvaluationFormUrl(selectedSemester);
+              const studentFormUrl = (selectedSemester as any)?.studentFormUrl || '';
+              const attendanceUrl = (selectedSemester as any)?.attendanceUrl || 'https://jvservice.jv.ac.th/login';
+              const extraLinks: { label: string; url: string }[] = ((selectedSemester as any)?.extraLinks || []);
+              const sheetT = teacherId ? 'https://docs.google.com/spreadsheets/d/' + teacherId : '';
+              const sheetS = studentId ? 'https://docs.google.com/spreadsheets/d/' + studentId + '/edit' : '';
+              const open = (url: string) => { if (url) window.open(url, '_blank', 'noopener,noreferrer'); };
+              const row = (key: string, Icon: any, color: string, title: string, sub: string, onClick: () => void, disabled = false) => (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={disabled}
+                  onClick={onClick}
+                  className={cn(
+                    "w-full flex items-center gap-3 p-3 rounded-2xl border text-left transition-all active:scale-[0.98]",
+                    disabled ? "opacity-50 cursor-not-allowed" : (dark ? "hover:bg-white/10" : "hover:bg-white"),
+                    dark ? "bg-white/5 border-white/10" : "bg-white/70 border-purple-100/70"
+                  )}
+                >
+                  <span className={cn("w-9 h-9 rounded-xl flex items-center justify-center shrink-0", dark ? "bg-white/10" : "bg-purple-50")}><Icon className={cn("w-4 h-4", color)} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className={cn("block text-xs font-black truncate", dark ? "text-slate-100" : "text-purple-950")}>{title}</span>
+                    <span className={cn("block text-[10px] font-medium truncate", dark ? "text-slate-400" : "text-slate-500")}>{sub}</span>
+                  </span>
+                  {!disabled && <ExternalLink className="w-3 h-3 shrink-0 opacity-40" />}
+                </button>
+              );
+              const head = (s: string) => <p className={cn("px-1 pt-3 pb-1.5 text-[9px] font-black uppercase tracking-[0.18em]", dark ? "text-slate-500" : "text-purple-400")}>{s}</p>;
+              return (
+                <>
+                  <div className="flex items-center justify-between mb-1">
+                    <h3 className={cn("text-base font-black tracking-tight", dark ? "text-slate-100" : "text-purple-900")}>{th ? 'ศูนย์จัดการระบบ' : 'Management Hub'}</h3>
+                    <button type="button" aria-label={th ? 'ปิด' : 'Close'} onClick={() => setIsManageHubOpen(false)} className={cn("p-1.5 rounded-full active:scale-95", dark ? "bg-white/10 text-purple-200" : "bg-purple-50 text-purple-700")}><X className="w-4 h-4" /></button>
+                  </div>
+
+                  {head(th ? 'ลิงก์ที่จำเป็น' : 'Essential links')}
+                  <div className="space-y-2">
+                    {row('f-teacher', NotebookPen, 'text-rose-500', th ? 'ฟอร์มประเมินครู' : 'Teacher evaluation form', evalUrl ? (th ? 'ตามภาคเรียนที่เลือก' : 'For the selected semester') : (th ? 'ยังไม่ได้ตั้งลิงก์ ตั้งได้ที่ จัดการภาคเรียน' : 'Not set. Set it in Semester management'), () => open(evalUrl), !evalUrl)}
+                    {row('f-student', NotebookPen, 'text-pink-500', th ? 'ฟอร์มประเมินนักเรียน' : 'Student evaluation form', studentFormUrl ? (th ? 'ตามภาคเรียนที่เลือก' : 'For the selected semester') : (th ? 'ยังไม่ได้ตั้งลิงก์ ตั้งได้ที่ จัดการภาคเรียน' : 'Not set. Set it in Semester management'), () => open(studentFormUrl), !studentFormUrl)}
+                    {row('f-attend', UserCheck, 'text-emerald-500', th ? 'ระบบเช็คชื่อ' : 'Attendance system', (() => { try { return new URL(attendanceUrl).hostname; } catch { return attendanceUrl; } })(), () => open(attendanceUrl))}
+                    {extraLinks.map((x, i) => row('x-' + i, ExternalLink, 'text-purple-500', x.label, (() => { try { return new URL(x.url).hostname; } catch { return x.url; } })(), () => open(x.url)))}
+                    {row('s-teacher', FileSpreadsheet, 'text-amber-500', th ? 'ชีทข้อมูลครู' : 'Teacher data sheet', th ? 'Google Sheets ของภาคเรียนที่เลือก' : 'Google Sheet of the selected semester', () => open(sheetT), !sheetT)}
+                    {row('s-student', FileSpreadsheet, 'text-orange-500', th ? 'ชีทข้อมูลนักเรียน' : 'Student data sheet', th ? 'Google Sheets ของภาคเรียนที่เลือก' : 'Google Sheet of the selected semester', () => open(sheetS), !sheetS)}
+                  </div>
+
+                  {head(th ? 'โรงเรียน' : 'School')}
+                  <div className="space-y-2">
+                    {row('w-school', Globe, 'text-blue-500', th ? 'เว็บไซต์โรงเรียน' : 'School website', 'cp.ac.th', () => open('https://www.cp.ac.th/'))}
+                    {row('w-fb', Facebook, 'text-sky-500', th ? 'Facebook โรงเรียน' : 'School Facebook', 'facebook.com/cpsuksa', () => open('https://www.facebook.com/cpsuksa'))}
+                    {row('w-dept', Facebook, 'text-indigo-500', th ? 'Facebook กลุ่มสาระ' : 'Department Facebook', th ? 'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ' : 'Foreign Languages Department', () => open('https://www.facebook.com/profile.php?id=61580354680898'))}
+                  </div>
+
+                  {isAdminEmail(user?.email) && (
+                    <>
+                      {head(th ? 'ภาคเรียน (แอดมิน)' : 'Semesters (admin)')}
+                      <div className="space-y-2">
+                        {allSemesters.map((sem: any) => {
+                          const active = sem.id === selectedSemesterId;
+                          return (
+                            <div key={sem.id} className={cn("flex items-center gap-2 p-2.5 rounded-2xl border", active ? (dark ? "bg-purple-500/15 border-purple-400/30" : "bg-purple-50 border-purple-200") : (dark ? "bg-white/5 border-white/10" : "bg-white/70 border-purple-100/70"))}>
+                              <button type="button" onClick={() => { setSelectedSemesterId(sem.id); }} className="flex-1 min-w-0 text-left px-1">
+                                <span className={cn("block text-xs font-black truncate", dark ? "text-slate-100" : "text-purple-950")}>{semesterLabel(sem, lang as any)}</span>
+                                <span className={cn("block text-[10px] font-medium truncate", dark ? "text-slate-400" : "text-slate-500")}>{active ? (th ? 'กำลังใช้งาน' : 'In use') : (th ? 'แตะเพื่อเลือก' : 'Tap to select')}</span>
+                              </button>
+                              <button type="button" onClick={() => { setManageEditId(sem.id); setIsManageHubOpen(false); setIsManageSemestersOpen(true); }} className={cn("px-3 py-1.5 rounded-xl text-[10px] font-black active:scale-95", dark ? "bg-white/10 text-purple-200" : "bg-purple-100 text-purple-700")}>{th ? 'แก้ไข' : 'Edit'}</button>
+                            </div>
+                          );
+                        })}
+                        {row('a-sem', Layers, 'text-sky-500', th ? 'จัดการภาคเรียน' : 'Semester management', th ? 'เพิ่มภาคเรียนใหม่ ชีทข้อมูล โฟลเดอร์รูป และลิงก์ต่างๆ' : 'Add semesters, sheets, image folders and links', () => { setManageEditId(null); setIsManageHubOpen(false); setIsManageSemestersOpen(true); })}
+                      </div>
+                    </>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        </>,
+        document.body
+      )}
+
+      <ManageSemestersModal
+        isOpen={isManageSemestersOpen}
+        onClose={() => { setIsManageSemestersOpen(false); setManageEditId(null); }}
+        startInEditId={manageEditId}
+        theme={theme}
+        lang={lang}
+        accessToken={accessToken}
+        semesters={allSemesters}
+        user={user}
+        onSelectSemester={(id) => {
+          setSelectedSemesterId(id);
+          setIsManageSemestersOpen(false);
+        }}
+        selectedSemesterId={selectedSemesterId}
+      />
 
       {/* Evaluation Image Detailed Inspector Lightbox Modal */}
       <AnimatePresence>
@@ -6488,14 +10260,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                         <div className="flex flex-wrap gap-1 items-center mt-3 pt-2.5 border-t border-slate-100/30 dark:border-slate-900/30">
                           {['👍', '❤️', '😄', '🎉', '😮', '😢'].map(emoji => {
                             const emojiReactions = reactions.filter(
-                              r => r.targetId === String(selectedGalleryImageItem.rowNum) && r.targetType === 'comment' && r.emoji === emoji
+                              r => r.targetId === getCommentTargetId(selectedGalleryImageItem.rowNum) && r.targetType === 'comment' && r.emoji === emoji
                             );
                             const hasReacted = emojiReactions.some(r => r.userId === user?.uid);
                             if (emojiReactions.length === 0) return null;
                             return (
                               <button
                                 key={emoji}
-                                onClick={() => toggleReaction(String(selectedGalleryImageItem.rowNum), 'comment', emoji)}
+                                onClick={() => toggleReaction(getCommentTargetId(selectedGalleryImageItem.rowNum), 'comment', emoji)}
                                 className={cn(
                                   "flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-bold border transition-all active:scale-95",
                                   hasReacted
@@ -6516,16 +10288,16 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                             </button>
                             <div className={cn(
                               "absolute bottom-full left-0 mb-1 hidden group-hover/gallery-emo:flex items-center gap-1 p-1 rounded-full border shadow-lg z-20 transition-all",
-                              theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-150 shadow-slate-200"
+                              theme === 'dark' ? "bg-slate-900 border-slate-800 shadow-black" : "bg-white border-slate-100 shadow-slate-200"
                             )}>
                               {['👍', '❤️', '😄', '🎉', '😮', '😢'].map(emoji => {
                                 const hasReacted = reactions.some(
-                                  r => r.targetId === String(selectedGalleryImageItem.rowNum) && r.targetType === 'comment' && r.emoji === emoji && r.userId === user?.uid
+                                  r => r.targetId === getCommentTargetId(selectedGalleryImageItem.rowNum) && r.targetType === 'comment' && r.emoji === emoji && r.userId === user?.uid
                                 );
                                 return (
                                   <button
                                     key={emoji}
-                                    onClick={() => toggleReaction(String(selectedGalleryImageItem.rowNum), 'comment', emoji)}
+                                    onClick={() => toggleReaction(getCommentTargetId(selectedGalleryImageItem.rowNum), 'comment', emoji)}
                                     className={cn(
                                       "w-5 h-5 flex items-center justify-center rounded-full text-[10px] transition-transform hover:scale-125 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95",
                                       hasReacted ? "bg-purple-100/50 dark:bg-purple-950/30" : ""
@@ -6561,13 +10333,29 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
         )}
       </AnimatePresence>
 
-      {/* Mobile Bottom Navigation Bar styled like LINE app with native premium feel */}
+      {/* Mobile & iPad Bottom Navigation Bar */}
+      {(() => {
+        const showSmTabs = windowWidth >= 640;
+        const showMdTabs = windowWidth >= 768;
+        const showLgTabs = windowWidth >= 1024;
+        const isMoreTabActive =
+          showMoreMobileMenu ||
+          (activeTab !== 'overview' &&
+            activeTab !== 'table' &&
+            activeTab !== 'schedule' &&
+            activeTab !== 'news' &&
+            !(showSmTabs && (activeTab === 'report' || activeTab === 'today')) &&
+            !(showMdTabs && (activeTab === 'calendar' || activeTab === 'honor')) &&
+            !(showLgTabs && activeTab === 'fun'));
+
+        return (
       <div className={cn(
-        "sm:hidden fixed bottom-0 left-0 right-0 h-[68px] z-40 flex items-center justify-around px-2 pb-1 transition-all duration-500",
+        "xl:hidden fixed bottom-0 left-0 right-0 h-[68px] z-40 flex items-center justify-center px-2 sm:px-4 md:px-6 pb-1 transition-all duration-500",
         theme === 'dark' 
-          ? "bg-[#110d29]/40 border-t border-slate-900/45 backdrop-blur-3xl shadow-[0_-4px_30px_rgba(11,13,41,0.25)]" 
-          : "bg-[#ebd7fd]/40 border-t border-white/40 backdrop-blur-3xl shadow-[0_-4px_30px_rgba(235,215,253,0.3)]"
+          ? "bg-[#110d29]/[0.32] border-t border-slate-900/35 backdrop-blur-2xl shadow-[0_-4px_30px_rgba(11,13,41,0.22)]" 
+          : "bg-[#ebd7fd]/[0.32] border-t border-white/35 backdrop-blur-2xl shadow-[0_-4px_30px_rgba(235,215,253,0.24)]"
       )}>
+        <div className="w-full max-w-5xl mx-auto flex items-center justify-around">
         {/* Tab 1: Home (Overview) */}
         <button
           onClick={() => {
@@ -6576,14 +10364,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             setShowMoreMobileMenu(false);
           }}
           className={cn(
-            "flex flex-col items-center justify-center gap-1 flex-1 py-1 transition-all duration-300 relative rounded-2xl active:scale-90",
+            "flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
             activeTab === 'overview' && !showMoreMobileMenu
-              ? "text-purple-600 dark:text-purple-300 font-black scale-105"
+              ? "text-purple-600 dark:text-purple-300 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
               : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
           )}
         >
-          <LayoutDashboard className="w-[18px] h-[18px]" />
-          <span className="text-[9px] tracking-tight font-black">{lang === 'th' ? 'หน้าหลัก' : 'Home'}</span>
+          <LayoutDashboard className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+          <span className="text-[9px] sm:text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'หน้าหลัก' : 'Home'}</span>
           {activeTab === 'overview' && !showMoreMobileMenu && (
             <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-purple-500 dark:bg-purple-400" />
           )}
@@ -6597,20 +10385,41 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             setShowMoreMobileMenu(false);
           }}
           className={cn(
-            "flex flex-col items-center justify-center gap-1 flex-1 py-1 transition-all duration-300 relative rounded-2xl active:scale-90",
+            "flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
             activeTab === 'table' && !showMoreMobileMenu
-              ? "text-amber-600 dark:text-amber-400 font-black scale-105"
+              ? "text-amber-600 dark:text-amber-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
               : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
           )}
         >
-          <TableIcon className="w-[18px] h-[18px]" />
-          <span className="text-[9px] tracking-tight font-black">{lang === 'th' ? 'ผลประเมิน' : 'Evaluation'}</span>
+          <TableIcon className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+          <span className="text-[9px] sm:text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'ผลประเมิน' : 'Evaluation'}</span>
           {activeTab === 'table' && !showMoreMobileMenu && (
             <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
           )}
         </button>
 
-        {/* Tab 3: Schedule (Calendar) */}
+        {/* iPad Tab: Report Center (sm+) */}
+        <button
+          onClick={() => {
+            triggerHaptic();
+            setActiveTab('report');
+            setShowMoreMobileMenu(false);
+          }}
+          className={cn(
+            "hidden sm:flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
+            activeTab === 'report' && !showMoreMobileMenu
+              ? "text-violet-600 dark:text-violet-300 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
+              : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
+          )}
+        >
+          <FileText className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'รายงานผล' : 'Report'}</span>
+          {showSmTabs && activeTab === 'report' && !showMoreMobileMenu && (
+            <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-violet-500 dark:bg-violet-400" />
+          )}
+        </button>
+
+        {/* Tab 3: Schedule */}
         <button
           onClick={() => {
             triggerHaptic();
@@ -6618,14 +10427,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             setShowMoreMobileMenu(false);
           }}
           className={cn(
-            "flex flex-col items-center justify-center gap-1 flex-1 py-1 transition-all duration-300 relative rounded-2xl active:scale-90",
+            "flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
             activeTab === 'schedule' && !showMoreMobileMenu
-              ? "text-pink-600 dark:text-pink-400 font-black scale-105"
+              ? "text-pink-600 dark:text-pink-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
               : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
           )}
         >
-          <Calendar className="w-[18px] h-[18px]" />
-          <span className="text-[9px] tracking-tight font-black">{lang === 'th' ? 'ตารางสอน' : 'Schedule'}</span>
+          <Calendar className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+          <span className="text-[9px] sm:text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'ตารางสอน' : 'Schedule'}</span>
           {activeTab === 'schedule' && !showMoreMobileMenu && (
             <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-pink-500 dark:bg-pink-400" />
           )}
@@ -6639,51 +10448,139 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
             setShowMoreMobileMenu(false);
           }}
           className={cn(
-            "flex flex-col items-center justify-center gap-1 flex-1 py-1 transition-all duration-300 relative rounded-2xl active:scale-90",
+            "flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
             activeTab === 'news' && !showMoreMobileMenu
-              ? "text-orange-600 dark:text-orange-400 font-black scale-105"
+              ? "text-orange-600 dark:text-orange-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
               : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
           )}
         >
           <div className="relative">
-            <Megaphone className="w-[18px] h-[18px]" />
+            <Megaphone className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
             {unreadNews && (
               <span className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full border border-white dark:border-slate-900 animate-pulse" />
             )}
           </div>
-          <span className="text-[9px] tracking-tight font-black">{lang === 'th' ? 'ข่าวสาร' : 'News'}</span>
+          <span className="text-[9px] sm:text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'ข่าวสาร' : 'News'}</span>
           {activeTab === 'news' && !showMoreMobileMenu && (
             <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-orange-500 dark:bg-orange-400" />
           )}
         </button>
 
-        {/* Tab 5: More (MoreHorizontal) */}
+        {/* iPad Tab: Today (sm+) */}
+        <button
+          onClick={() => {
+            triggerHaptic();
+            setActiveTab('today');
+            setShowMoreMobileMenu(false);
+          }}
+          className={cn(
+            "hidden sm:flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
+            activeTab === 'today' && !showMoreMobileMenu
+              ? "text-sky-600 dark:text-sky-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
+              : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
+          )}
+        >
+          <CheckCircle2 className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'งานวันนี้' : 'Today'}</span>
+          {showSmTabs && activeTab === 'today' && !showMoreMobileMenu && (
+            <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-sky-400" />
+          )}
+        </button>
+
+        {/* iPad Tab: Calendar (md+) */}
+        <button
+          onClick={() => {
+            triggerHaptic();
+            setActiveTab('calendar');
+            setShowMoreMobileMenu(false);
+          }}
+          className={cn(
+            "hidden md:flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
+            activeTab === 'calendar' && !showMoreMobileMenu
+              ? "text-amber-600 dark:text-amber-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
+              : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
+          )}
+        >
+          <Calendar className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'ปฏิทิน' : 'Calendar'}</span>
+          {showMdTabs && activeTab === 'calendar' && !showMoreMobileMenu && (
+            <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
+          )}
+        </button>
+
+        {/* iPad Tab: Honor (md+) */}
+        <button
+          onClick={() => {
+            triggerHaptic();
+            setActiveTab('honor');
+            setShowMoreMobileMenu(false);
+          }}
+          className={cn(
+            "hidden md:flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
+            activeTab === 'honor' && !showMoreMobileMenu
+              ? "text-fuchsia-600 dark:text-fuchsia-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
+              : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
+          )}
+        >
+          <Award className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'เกียรติยศ' : 'Honor'}</span>
+          {showMdTabs && activeTab === 'honor' && !showMoreMobileMenu && (
+            <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-fuchsia-500 dark:bg-fuchsia-400" />
+          )}
+        </button>
+
+        {/* iPad Landscape Tab: Fun (lg+) */}
+        <button
+          onClick={() => {
+            triggerHaptic();
+            setActiveTab('fun');
+            setShowMoreMobileMenu(false);
+          }}
+          className={cn(
+            "hidden lg:flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
+            activeTab === 'fun' && !showMoreMobileMenu
+              ? "text-teal-600 dark:text-teal-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
+              : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
+          )}
+        >
+          <Gamepad2 className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'บันเทิง' : 'Fun'}</span>
+          {showLgTabs && activeTab === 'fun' && !showMoreMobileMenu && (
+            <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-teal-500 dark:bg-teal-400" />
+          )}
+        </button>
+
+        {/* Tab Last: More (MoreHorizontal) */}
         <button
           onClick={() => {
             triggerHaptic();
             setShowMoreMobileMenu(!showMoreMobileMenu);
           }}
           className={cn(
-            "flex flex-col items-center justify-center gap-1 flex-1 py-1 transition-all duration-300 relative rounded-2xl active:scale-90",
-            showMoreMobileMenu || (activeTab !== 'overview' && activeTab !== 'table' && activeTab !== 'schedule' && activeTab !== 'news')
-              ? "text-fuchsia-600 dark:text-fuchsia-400 font-black scale-105"
+            "flex flex-col items-center justify-center gap-1 flex-1 min-w-0 py-1 transition-all duration-300 relative rounded-2xl active:scale-90 [&_svg]:transition-transform [&_svg]:duration-300 [&_svg]:ease-out motion-reduce:[&_svg]:transition-none cursor-pointer",
+            isMoreTabActive
+              ? "text-fuchsia-600 dark:text-fuchsia-400 font-black [&_svg]:-translate-y-1.5 [&_svg]:scale-[1.35]"
               : (theme === 'dark' ? "text-purple-300/40" : "text-purple-950/45")
           )}
         >
-          <MoreHorizontal className="w-[18px] h-[18px]" />
-          <span className="text-[9px] tracking-tight font-black">{lang === 'th' ? 'เพิ่มเติม' : 'More'}</span>
-          {(showMoreMobileMenu || (activeTab !== 'overview' && activeTab !== 'table' && activeTab !== 'schedule' && activeTab !== 'news')) && (
+          <MoreHorizontal className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+          <span className="text-[9px] sm:text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'เพิ่มเติม' : 'More'}</span>
+          {isMoreTabActive && (
             <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-fuchsia-500 dark:bg-fuchsia-400" />
           )}
         </button>
+        </div>
       </div>
+        );
+      })()}
 
-      {/* Mobile "More" Drawer Menu Sheet */}
+      {/* Mobile & iPad "More" Drawer Menu Sheet */}
       <AnimatePresence>
         {showMoreMobileMenu && (
-          <>
+          <React.Fragment key="mobile-more-drawer">
             {/* Backdrop overlay */}
             <motion.div
+              key="mobile-more-backdrop"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -6691,24 +10588,25 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 triggerHaptic();
                 setShowMoreMobileMenu(false);
               }}
-              className="sm:hidden fixed inset-0 z-45 bg-black/40 backdrop-blur-xs"
+              className="xl:hidden fixed inset-0 z-45 bg-black/40 backdrop-blur-xs"
             />
 
             {/* Drawer panel */}
             <motion.div
+              key="mobile-more-panel"
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
               transition={{ type: "spring", damping: 25, stiffness: 220 }}
               className={cn(
-                "sm:hidden fixed bottom-[68px] left-0 right-0 z-50 rounded-t-[2.5rem] border-t p-6 max-h-[80vh] overflow-y-auto pb-12 transition-all duration-500",
+                "xl:hidden fixed bottom-[68px] left-0 right-0 sm:max-w-2xl sm:mx-auto z-50 rounded-t-[2.5rem] border-t sm:border-x p-6 max-h-[80vh] overflow-y-auto pb-12 transition-all duration-500",
                 theme === 'dark' 
                   ? "bg-[#110d29]/95 border-slate-900/50 text-white shadow-[0_-15px_40px_rgba(17,13,41,0.6)] backdrop-blur-3xl" 
                   : "bg-[#f2ebfa]/95 border-purple-100/40 text-purple-950 shadow-[0_-15px_40px_rgba(235,215,253,0.5)] backdrop-blur-3xl"
               )}
             >
               {/* Aesthetic Grab Bar handle */}
-              <div className="w-12 h-1.5 bg-purple-250 dark:bg-purple-900/30 rounded-full mx-auto mb-6" />
+              <div className="w-12 h-1.5 bg-purple-200 dark:bg-purple-900/30 rounded-full mx-auto mb-6" />
 
               {/* Drawer Title & Header */}
               <div className="flex items-center justify-between mb-5">
@@ -6730,78 +10628,65 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
               </div>
 
               {/* Grid Layout Shortcuts (identical to LINE Wallet / mini app service widgets) */}
-              <div className="grid grid-cols-4 gap-2 mb-4">
-                {/* Honor Board tab button */}
-                <button
-                  onClick={() => {
-                    triggerHaptic();
-                    setActiveTab('honor');
-                    setShowMoreMobileMenu(false);
-                  }}
-                  className={cn(
-                    "p-3 rounded-2xl flex flex-col items-center justify-center text-center gap-1.5 border transition-all active:scale-95 duration-300",
-                    activeTab === 'honor'
-                      ? "bg-fuchsia-500/10 border-fuchsia-400/30 text-fuchsia-600 dark:text-fuchsia-400 shadow-xs"
-                      : (theme === 'dark' 
-                          ? "bg-white/5 border-white/5 text-purple-200 hover:bg-white/10" 
-                          : "bg-white/55 border-white/55 text-purple-950 hover:bg-white/80 shadow-3xs")
-                  )}
-                >
-                  <Award className="w-4 h-4 text-fuchsia-500" />
-                  <span className="text-[9px] font-black leading-tight">{lang === 'th' ? 'เกียรติยศ' : 'Honor'}</span>
-                </button>
+              {(() => {
+const th = lang === 'th';
+const admin = isAdminEmail(user?.email);
+const base = "p-3 rounded-2xl flex flex-col items-center justify-center text-center gap-1.5 border transition-all active:scale-95 duration-300 flex-1 min-w-0 h-[72px]";
+const idle = theme === 'dark' ? "bg-white/5 border-white/5 text-purple-200 hover:bg-white/10" : "bg-white/55 border-white/55 text-purple-950 hover:bg-white/80 shadow-3xs";
+type It = { key: string; icon: any; ic: string; label: string; on?: string; active?: boolean; run: () => void; dot?: boolean };
+const tile = (i: It) => {
+const Icon = i.icon;
+return (
+<button key={i.key} type="button" onClick={() => { triggerHaptic(); i.run(); setShowMoreMobileMenu(false); }} className={cn(base, "relative overflow-hidden", i.active ? i.on : idle)}>
+<Icon className={cn("w-4 h-4", i.ic)} />
+<span className="text-[9px] font-black leading-tight">{i.label}</span>
+{i.dot && <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" />}
+</button>
+);
+};
+const profile = (
+<div key="profile" className={cn("p-3 rounded-2xl flex flex-col items-center justify-center text-center gap-1 border border-transparent flex-1 min-w-0 h-[72px]", theme === 'dark' ? "bg-slate-950/20" : "bg-purple-950/5")}>
+<div className="w-5 h-5 rounded-full overflow-hidden bg-purple-200 dark:bg-purple-950 border border-white/20">
+{user?.photoURL ? <img src={user.photoURL} referrerPolicy="no-referrer" className="w-full h-full object-cover" alt="" /> : <span className="text-[7px] font-black text-purple-700 dark:text-purple-300">{(user?.displayName || 'A').charAt(0).toUpperCase()}</span>}
+</div>
+<span className="text-[8px] font-black leading-tight max-w-[70px] truncate">{user?.displayName || 'Admin'}</span>
+</div>
+);
+const groups: { key: string; title: string; span2?: boolean; nodes: any[] }[] = [
+{ key: 'main', title: th ? 'หลัก' : 'Main', nodes: [
+...(admin ? [profile] : []),
+tile({ key: 'report', icon: FileText, ic: 'text-purple-500', label: th ? 'ศูนย์รายงาน' : 'Report Center', on: "bg-purple-500/10 border-purple-400/30 text-purple-600 dark:text-purple-400 shadow-xs", active: activeTab === 'report', run: () => setActiveTab('report') })] },
+{ key: 'daily', title: th ? 'งานประจำวัน' : 'Daily', nodes: [
+tile({ key: 'eval', icon: NotebookPen, ic: 'text-rose-500', label: th ? 'ฟอร์มประเมิน' : 'Eval Form', run: () => openEvaluationForm() }),
+tile({ key: 'attend', icon: UserCheck, ic: 'text-emerald-500', label: th ? 'เช็คชื่อ' : 'Attendance', run: () => window.open('https://jvservice.jv.ac.th/login', '_blank') })] },
+{ key: 'plan', title: th ? 'วางแผน' : 'Plan', nodes: [
+tile({ key: 'today', icon: CheckCircle2, ic: 'text-sky-500', label: th ? 'งานวันนี้' : 'Today', on: "bg-sky-500/10 border-sky-400/30 text-sky-600 dark:text-sky-400 shadow-xs", active: activeTab === 'today', run: () => setActiveTab('today') }),
+tile({ key: 'cal', icon: Calendar, ic: 'text-amber-500', label: th ? 'ปฏิทิน' : 'Calendar', on: "bg-amber-500/10 border-amber-400/30 text-amber-600 dark:text-amber-400 shadow-xs", active: activeTab === 'calendar', run: () => setActiveTab('calendar') })] },
+{ key: 'act', title: th ? 'กิจกรรม' : 'Activities', nodes: [
+tile({ key: 'honor', icon: Award, ic: 'text-fuchsia-500', label: th ? 'เกียรติยศ' : 'Honor', on: "bg-fuchsia-500/10 border-fuchsia-400/30 text-fuchsia-600 dark:text-fuchsia-400 shadow-xs", active: activeTab === 'honor', run: () => setActiveTab('honor') }),
+tile({ key: 'fun', icon: Gamepad2, ic: 'text-teal-500', label: th ? 'บันเทิง' : 'Fun', on: "bg-teal-500/10 border-teal-400/30 text-teal-600 dark:text-teal-400 shadow-xs", active: activeTab === 'fun', run: () => setActiveTab('fun') })] },
+...(admin ? [{ key: 'sys', title: th ? 'ระบบ (แอดมิน)' : 'System (admin)', span2: true, nodes: [
+tile({ key: 'tools', icon: FolderOpen, ic: 'text-purple-500', label: th ? 'เครื่องมือครู' : 'Toolbox', on: "bg-purple-500/10 border-purple-400/30 text-purple-600 dark:text-purple-400 shadow-xs", active: activeTab === 'toolbox', run: () => setActiveTab('toolbox') }),
+tile({ key: 'ai', icon: Bot, ic: 'text-pink-500', label: th ? 'พูดคุย AI' : 'AI Chat', on: "bg-pink-500/10 border-pink-400/30 text-pink-600 dark:text-pink-400 shadow-xs", active: activeTab === 'ai-chat', run: () => setActiveTab('ai-chat') }),
+tile({ key: 'hub', icon: Layers, ic: 'text-sky-500', label: th ? 'ศูนย์จัดการระบบ' : 'Management Hub', run: () => setIsManageHubOpen(true) })] }] : []),
+{ key: 'school', title: th ? 'โรงเรียน' : 'School', span2: true, nodes: [
+tile({ key: 'web', icon: ExternalLink, ic: 'text-blue-500', label: th ? 'เว็บโรงเรียน' : 'School', run: () => window.open('https://www.cp.ac.th/', '_blank') }),
+tile({ key: 'fb', icon: Facebook, ic: 'text-sky-500', label: th ? 'FB โรงเรียน' : 'School FB', run: () => window.open('https://www.facebook.com/cpsuksa', '_blank') }),
+tile({ key: 'dfb', icon: Facebook, ic: 'text-teal-500', label: th ? 'FB กลุ่มสาระ' : 'Dept FB', run: () => window.open('https://www.facebook.com/profile.php?id=61580354680898', '_blank') })] },
+];
+return (
+<div className="grid grid-cols-2 gap-x-2 gap-y-3 mb-4">
+{groups.map(g => (
+<div key={g.key} className={g.span2 ? "col-span-2" : ""}>
+<div className={cn("text-[9px] font-black uppercase tracking-[0.18em] pb-1.5 text-left", theme === 'dark' ? "text-slate-500" : "text-purple-400")}>{g.title}</div>
+<div className="flex gap-1.5">{g.nodes}</div>
+</div>
+))}
+</div>
+);
+})()}
 
-                {/* AI Chatbot button */}
-                <button
-                  onClick={() => {
-                    triggerHaptic();
-                    setActiveTab('ai-chat');
-                    setShowMoreMobileMenu(false);
-                  }}
-                  className={cn(
-                    "p-3 rounded-2xl flex flex-col items-center justify-center text-center gap-1.5 border transition-all active:scale-95 duration-300 relative overflow-hidden",
-                    activeTab === 'ai-chat'
-                      ? "bg-pink-500/10 border-pink-400/30 text-pink-600 dark:text-pink-400 shadow-xs"
-                      : (theme === 'dark' 
-                          ? "bg-white/5 border-white/5 text-purple-200 hover:bg-white/10" 
-                          : "bg-white/55 border-white/55 text-purple-950 hover:bg-white/80 shadow-3xs")
-                  )}
-                >
-                  <Bot className="w-4 h-4 text-pink-500" />
-                  <span className="text-[9px] font-black leading-tight">{lang === 'th' ? 'พูดคุย AI' : 'AI Chat'}</span>
-                  <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" />
-                </button>
-
-                {/* School Web CP */}
-                <button
-                  onClick={() => {
-                    triggerHaptic();
-                    window.open('https://www.cp.ac.th/', '_blank');
-                  }}
-                  className={cn(
-                    "p-3 rounded-2xl flex flex-col items-center justify-center text-center gap-1.5 border transition-all active:scale-95 duration-300",
-                    theme === 'dark' 
-                      ? "bg-white/5 border-white/5 text-purple-200 hover:bg-white/10" 
-                      : "bg-white/55 border-white/55 text-purple-950 hover:bg-white/80 shadow-3xs"
-                  )}
-                >
-                  <ExternalLink className="w-4 h-4 text-blue-500" />
-                  <span className="text-[9px] font-black leading-tight">{lang === 'th' ? 'เว็บโรงเรียน' : 'School'}</span>
-                </button>
-
-                {/* User Profile Info Info */}
-                <div className={cn(
-                  "p-3 rounded-2xl flex flex-col items-center justify-center text-center gap-1 border border-transparent shadow-[inset_0_-2px_6px_rgba(255,255,255,0.05)]",
-                  theme === 'dark' ? "bg-slate-950/20" : "bg-purple-950/5"
-                )}>
-                  <div className="w-5 h-5 rounded-full overflow-hidden bg-purple-200 dark:bg-purple-950 border border-white/20">
-                    {user?.photoURL ? <img src={user.photoURL} referrerPolicy="no-referrer" className="w-full h-full object-cover" alt="" /> : <span className="text-[7px] font-black text-purple-700 dark:text-purple-300">AI</span>}
-                  </div>
-                  <span className="text-[8px] font-black leading-tight max-w-[55px] truncate">{user?.displayName || 'Admin'}</span>
-                </div>
-              </div>
-
-              {/* Quick settings list */}
+{/* Quick settings list */}
               <div className="space-y-3">
                 {/* Language Switcher and Theme Toggle Row */}
                 <div className="flex items-center gap-2">
@@ -6916,7 +10801,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                         : "text-slate-500 dark:text-slate-400"
                     )}
                   >
-                    <LayoutDashboard className="w-3.5 h-3.5" />
+                    <UserPen className="w-3.5 h-3.5" />
                     {lang === 'th' ? 'ระบบผู้สอน' : 'TEACHER'}
                   </button>
                   <button
@@ -6936,6 +10821,23 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                   </button>
                 </div>
 
+                {/* Data source link (moved from the page header) */}
+                <a
+                  href={spreadsheetLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(
+                    "w-full h-11 rounded-2xl flex items-center justify-between px-3.5 border transition-all text-left font-black text-xs active:scale-95 cursor-pointer",
+                    theme === 'dark' ? "bg-slate-950/30 border-white/5 text-sky-300 hover:text-white" : "bg-sky-50/70 border-sky-100 text-sky-700"
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    <Database className="w-3.5 h-3.5 text-sky-500" />
+                    <span>{viewMode === 'teacher' ? 'Source: Teacher Observations' : 'Source: Student Evaluations'}</span>
+                  </div>
+                  <ExternalLink className="w-3 h-3 text-sky-500" />
+                </a>
+
                 {/* Logout button */}
                 <button
                   onClick={() => {
@@ -6949,9 +10851,333 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 </button>
               </div>
             </motion.div>
-          </>
+          </React.Fragment>
         )}
       </AnimatePresence>
+      {/* 16:00 reminder now lives in the header notification bell */}
+      {/* Quick help bot (no AI): answers from the data already loaded in the app. Admins also get a shortcut to the AI chat. */}
+      <div ref={quickBoundsRef} aria-hidden="true" className="fixed inset-0 pointer-events-none" />
+      {(activeTab !== 'ai-chat' || isAdminEmail(user?.email)) && (
+        <motion.div
+          drag
+          dragConstraints={quickBoundsRef}
+          dragMomentum={false}
+          dragElastic={0.08}
+          onDragStart={() => { quickDragged.current = true; }}
+          onDragEnd={() => { setTimeout(() => { quickDragged.current = false; }, 120); }}
+          style={{ touchAction: 'none' }}
+          className={cn("fixed right-3 lg:right-6 z-40 flex flex-col items-end gap-2", activeTab === 'ai-chat' ? "bottom-44 lg:bottom-28" : "bottom-24 lg:bottom-6")}>
+          {quickOpen && (() => {
+            const th = lang === 'th';
+            const R: any[] = rows as any[];
+            const norm = (s: string) => String(s || '').toLowerCase().replace(/\b(mr|mrs|ms|miss|dr)\b\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+            const isThai = (s: string) => /[฀-๿]/.test(s);
+            const thaiShort = (n: string) => 'ครู' + n.replace(/^(นางสาว|น\.ส\.|นาย|นาง|ครู|ดร\.?|อาจารย์)\s*/, '').trim().split(/\s+/)[0];
+            const shortName = (n: string) => (isThai(n) ? thaiShort(n) : n);
+            const dayOrder = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์'];
+            const dayEn: Record<string, string> = { 'จันทร์': 'Mon', 'อังคาร': 'Tue', 'พุธ': 'Wed', 'พฤหัส': 'Thu', 'ศุกร์': 'Fri' };
+            const dLabel = (k: string) => (th ? (k === 'พฤหัส' ? 'พฤหัสบดี' : k) : (dayEn[k] || k));
+            const todayKey = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'][new Date().getDay()];
+            const count = (idx: number) => {
+              const mp = new Map<string, number>();
+              R.forEach(r => { const k = String(r[idx] || '').trim(); if (k) mp.set(k, (mp.get(k) || 0) + 1); });
+              return Array.from(mp.entries()).sort((a, b) => b[1] - a[1]);
+            };
+            const dates: string[] = R.map(r => normalizeDateStr(String(r[dateIdx] || ''))).filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+            const info = missingEvalInfo;
+            const slotText = (x: any) => x.slots.map((sl: any) => (th ? 'คาบ ' : 'P') + sl.p + (sl.co ? ' ' + sl.co : '')).join(', ');
+            // ---- schedule records from the schedule sheet ----
+            const sv: any[][] = (((scheduleData as any)?.values) || []) as any[][];
+            const sh: string[] = (sv[0] || []).map((h: any) => String(h || '').trim());
+            const ix = (re: RegExp) => sh.findIndex((h: string) => re.test(h));
+            const nI = ix(/ชื่อ-?สกุล|ชื่อครู|teacher|name/i), dI = ix(/^(วัน|day)/i), tyI = ix(/ประเภท|type/i), pI = ix(/คาบ|period/i);
+            const tmI = ix(/เวลา|time/i), cI = ix(/^(ชั้น|class)/i), cdI = ix(/รหัสวิชา/), sjI = ix(/ชื่อวิชา|subject/i);
+            type Rec = { name: string; day: string; p: number; time: string; cls: string; subj: string; code: string; teach: boolean };
+            const recs: Rec[] = [];
+            if (nI !== -1 && dI !== -1 && pI !== -1) {
+              sv.slice(1).forEach((r: any[]) => {
+                const name = String(r?.[nI] ?? '').trim();
+                if (!name) return;
+                const ty = tyI === -1 ? '' : String(r?.[tyI] ?? '').trim();
+                recs.push({
+                  name,
+                  day: String(r?.[dI] ?? '').replace(/^วัน/, '').trim(),
+                  p: parseInt(String(r?.[pI] ?? '')) || 0,
+                  time: tmI === -1 ? '' : String(r?.[tmI] ?? '').trim(),
+                  cls: cI === -1 ? '' : String(r?.[cI] ?? '').trim(),
+                  subj: sjI === -1 ? '' : String(r?.[sjI] ?? '').trim(),
+                  code: cdI === -1 ? '' : String(r?.[cdI] ?? '').trim(),
+                  teach: !ty || ty === 'สอน',
+                });
+              });
+            }
+            const names = Array.from(new Set(recs.map(r => r.name))).sort((a, b) => (Number(isThai(a)) - Number(isThai(b))) || a.localeCompare(b));
+            const classes = Array.from(new Set(recs.filter(r => r.teach && r.cls).map(r => r.cls))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+            const coMap = new Map<string, string[]>();
+            recs.forEach(r => {
+              if (!r.teach || !isThai(r.name) || !r.code.includes('*')) return;
+              const k = r.day + '|' + r.p + '|' + r.cls;
+              const a = coMap.get(k) || [];
+              const sn = thaiShort(r.name);
+              if (!a.includes(sn)) a.push(sn);
+              coMap.set(k, a);
+            });
+            const coOf = (r: Rec) => (isThai(r.name) ? '' : (coMap.get(r.day + '|' + r.p + '|' + r.cls) || []).join(', '));
+            const cleanCode = (c: string) => c.replace(/\*+\s*$/, '').trim();
+            const daysSel = (dk: string) => (dk === 'all' ? dayOrder : [dk === 'today' ? todayKey : dk]);
+            // ---- which question? (typed text is parsed into the same kinds as the buttons) ----
+            const qs: [string, string][] = [
+              ['missing', th ? 'วันนี้ใครยังไม่ถูกประเมิน' : 'Who is not yet evaluated today?'],
+              ['today', th ? 'ตารางสอนครูต่างชาติวันนี้' : 'Foreign teachers scheduled today'],
+              ['tSched', th ? 'ตารางสอนของครู…' : 'Teacher timetable…'],
+              ['tFree', th ? 'คาบว่างของครู…' : 'Free periods of…'],
+              ['tCo', th ? 'ครูคู่สอนของ…' : 'Co-teacher of…'],
+              ['tEval', th ? 'ครู… ถูกประเมินล่าสุดเมื่อไหร่' : 'Latest evaluation of…'],
+              ['cSched', th ? 'ห้องเรียน… เรียนอะไรบ้าง' : 'Class timetable…'],
+              ['times', th ? 'เวลาของแต่ละคาบ' : 'Period times'],
+              ['total', th ? 'ประเมินไปแล้วกี่ครั้ง' : 'How many evaluations in total?'],
+              ['month', th ? 'เดือนนี้ประเมินกี่ครั้ง' : 'Evaluations this month'],
+              ['byTeacher', th ? 'แต่ละคนถูกประเมินกี่ครั้ง' : 'Evaluations per person'],
+              ['byEvaluator', th ? 'ผู้ประเมินแต่ละคนประเมินกี่ครั้ง' : 'Evaluations per evaluator'],
+              ['last', th ? 'ประเมินครั้งล่าสุดเมื่อไหร่' : 'When was the latest evaluation?'],
+            ];
+            let kind: string | null = quickQ;
+            let tName = quickTeacher, cls = quickClass, dayK = quickDay;
+            let unknown = false;
+            if (quickAsk) {
+              const tx = quickAsk.toLowerCase();
+              const cm = quickAsk.match(/(\d)\s*\/\s*(\d{1,2})/);
+              cls = cm ? cm[1] + '/' + cm[2] : '';
+              dayK = tx.includes('วันนี้') || tx.includes('today') ? 'today' : (dayOrder.find(k => tx.includes(k)) || 'all');
+              let best = '', bestLen = 0;
+              names.forEach(n => {
+                const toks = isThai(n) ? [thaiShort(n).replace(/^ครู/, '')] : norm(n).split(' ').filter(w => w.length >= 3);
+                toks.forEach(w => { if (w && tx.includes(w.toLowerCase()) && w.length > bestLen) { best = n; bestLen = w.length; } });
+              });
+              tName = best;
+              const wantFree = /ว่าง|free/.test(tx), wantCo = /คู่|ร่วม|co-?teach|partner/.test(tx), wantTime = /เวลา|กี่โมง|time/.test(tx), wantEval = /ประเมิน|evaluat/.test(tx);
+              if (tName && wantFree) kind = 'tFree';
+              else if (tName && wantCo) kind = 'tCo';
+              else if (tName && wantEval) kind = 'tEval';
+              else if (tName) kind = 'tSched';
+              else if (cls) kind = 'cSched';
+              else if (wantTime) kind = 'times';
+              else if (/ใครยังไม่|ยังไม่ถูกประเมิน|not yet/.test(tx)) kind = 'missing';
+              else if (/กี่ครั้ง|how many/.test(tx)) kind = 'total';
+              else { kind = null; unknown = true; }
+            }
+            let lines: string[] = [];
+            const dayLabel = (th ? 'วันที่ ' : 'Date ') + selectedDailyDate;
+            const needTeacher = ['tSched', 'tFree', 'tCo', 'tEval'].includes(kind || '');
+            const needClass = kind === 'cSched';
+            if (unknown && isAdminEmail(user?.email)) {
+              lines = [];
+            } else if (unknown) {
+              lines = [th ? 'ยังไม่เข้าใจคำถาม ลองพิมพ์ชื่อครู ห้อง (เช่น 1/2) หรือวัน หรือเลือกจากปุ่มด้านบน' : 'Sorry, I did not understand. Try a teacher name, a class (e.g. 1/2) or a day, or use the buttons.'];
+            } else if (needTeacher && !tName) {
+              lines = [th ? 'เลือกครูก่อน' : 'Please choose a teacher.'];
+            } else if (needClass && !cls) {
+              lines = [th ? 'เลือกห้องเรียนก่อน' : 'Please choose a class.'];
+            } else if (kind === 'missing') {
+              if (!info) lines = [th ? 'ไม่มีข้อมูลตารางสอนของวันนี้ (ใช้ได้ในโหมดครู)' : 'No schedule data for this day (teacher mode only).'];
+              else if (info.missing.length === 0) lines = [dayLabel, (th ? 'ประเมินครบแล้ว ' : 'All evaluated ') + info.done.length + '/' + info.total];
+              else lines = [dayLabel, ...info.missing.map((x: any) => x.name + ': ' + slotText(x))];
+            } else if (kind === 'today') {
+              if (!info || info.all.length === 0) lines = [th ? 'วันนี้ไม่มีครูต่างชาติที่มีคาบสอน' : 'No foreign teachers scheduled.'];
+              else lines = [dayLabel, ...info.all.map((x: any) => (x.done ? '✅ ' : '⏳ ') + x.name + ': ' + slotText(x))];
+            } else if (kind === 'tSched') {
+              daysSel(dayK).forEach(k => {
+                const items = recs.filter(r => r.name === tName && r.teach && r.day.startsWith(k)).sort((a, b) => a.p - b.p);
+                if (items.length) lines.push(dLabel(k) + ': ' + items.map(r => (th ? 'คาบ ' : 'P') + r.p + (r.cls ? ' ' + r.cls : '') + (r.code ? ' ' + cleanCode(r.code) : '') + (coOf(r) ? ' · ' + coOf(r) : '')).join(' | '));
+              });
+              lines = [shortName(tName), ...(lines.length ? lines : [th ? 'ไม่พบคาบสอนในวันที่เลือก' : 'No classes on the selected day.'])];
+            } else if (kind === 'tFree') {
+              daysSel(dayK).forEach(k => {
+                const used = new Set(recs.filter(r => r.name === tName && r.day.startsWith(k)).map(r => r.p));
+                const free = [1, 2, 3, 4, 5, 6, 7, 8].filter(p => !used.has(p));
+                lines.push(dLabel(k) + ': ' + (free.length ? free.map(p => (th ? 'คาบ ' : 'P') + p).join(', ') : (th ? 'ไม่มีคาบว่าง' : 'none')));
+              });
+              lines = [shortName(tName), ...lines];
+            } else if (kind === 'tCo') {
+              const mine = recs.filter(r => r.name === tName && r.teach);
+              if (isThai(tName)) {
+                mine.filter(r => r.code.includes('*')).sort((a, b) => dayOrder.findIndex(k => a.day.startsWith(k)) - dayOrder.findIndex(k => b.day.startsWith(k)) || a.p - b.p).forEach(r => {
+                  const fo = Array.from(new Set(recs.filter(x => x.teach && !isThai(x.name) && x.day === r.day && x.p === r.p && x.cls === r.cls).map(x => x.name)));
+                  lines.push(r.day + ' ' + (th ? 'คาบ ' : 'P') + r.p + ' ' + r.cls + ': ' + (fo.join(', ') || '-'));
+                });
+              } else {
+                mine.sort((a, b) => dayOrder.findIndex(k => a.day.startsWith(k)) - dayOrder.findIndex(k => b.day.startsWith(k)) || a.p - b.p).forEach(r => {
+                  lines.push(r.day + ' ' + (th ? 'คาบ ' : 'P') + r.p + ' ' + r.cls + ': ' + (coOf(r) || '-'));
+                });
+              }
+              lines = [shortName(tName), ...(lines.length ? lines : [th ? 'ไม่พบข้อมูลคู่สอน' : 'No co-teaching data.'])];
+            } else if (kind === 'tEval') {
+              const key = norm(tName);
+              const mineRows = key ? R.filter(r => { const ev = norm(String(r[coTeacherIdx] || '')); return ev && (ev === key || ev.includes(key) || key.includes(ev)); }) : [];
+              const ds = mineRows.map(r => normalizeDateStr(String(r[dateIdx] || ''))).filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+              lines = [shortName(tName), (th ? 'ถูกประเมิน ' : 'Evaluated ') + mineRows.length + (th ? ' ครั้ง' : ' time(s)') + (ds.length ? (th ? ' · ล่าสุด ' : ' · latest ') + ds[ds.length - 1] : '')];
+            } else if (kind === 'cSched') {
+              daysSel(dayK).forEach(k => {
+                const items = recs.filter(r => r.teach && r.cls === cls && r.day.startsWith(k)).sort((a, b) => a.p - b.p);
+                if (items.length) lines.push(dLabel(k) + ': ' + items.map(r => (th ? 'คาบ ' : 'P') + r.p + ' ' + (cleanCode(r.code) || r.subj) + ' (' + shortName(r.name) + ')').join(' | '));
+              });
+              lines = [(th ? 'ห้อง ' : 'Class ') + cls, ...(lines.length ? lines : [th ? 'ไม่พบคาบเรียนในวันที่เลือก' : 'No classes on the selected day.'])];
+            } else if (kind === 'times') {
+              const mp = new Map<number, string>();
+              recs.forEach(r => { if (r.p && r.time && !mp.has(r.p)) mp.set(r.p, r.time); });
+              lines = Array.from(mp.entries()).sort((a, b) => a[0] - b[0]).map(([p, tm]) => (th ? 'คาบ ' : 'P') + p + ': ' + tm);
+            } else if (kind === 'total') {
+              lines = [(th ? 'ทั้งหมด ' : 'Total: ') + R.length + (th ? ' ครั้ง' : '')];
+            } else if (kind === 'month') {
+              const now = new Date();
+              const ym = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+              lines = [(th ? 'เดือนนี้ ' : 'This month: ') + dates.filter(d => d.slice(0, 7) === ym).length + (th ? ' ครั้ง' : '')];
+            } else if (kind === 'byTeacher') {
+              lines = count(coTeacherIdx).map(([k, n]) => k + ': ' + n + (th ? ' ครั้ง' : ''));
+            } else if (kind === 'byEvaluator') {
+              lines = count(evaluatorIdx).map(([k, n]) => k + ': ' + n + (th ? ' ครั้ง' : ''));
+            } else if (kind === 'last') {
+              const d = dates[dates.length - 1];
+              lines = d ? [(th ? 'ล่าสุดวันที่ ' : 'Latest: ') + d + ' (' + dates.filter(x => x === d).length + (th ? ' ครั้งในวันนั้น)' : ' that day)')] : [];
+            }
+            const hasAnswer = !!(kind || unknown);
+            if (hasAnswer && lines.length === 0 && !(unknown && isAdminEmail(user?.email))) lines = [th ? 'ยังไม่มีข้อมูล' : 'No data yet.'];
+            const selCls = cn("rounded-xl border px-2 py-1 text-[11px] font-bold outline-none max-w-full", theme === 'dark' ? "bg-slate-800 border-slate-600 text-slate-100" : "bg-white border-purple-200 text-slate-800");
+            const showDay = ['tSched', 'tFree', 'cSched'].includes(quickQ || '') && !quickAsk;
+            return (
+              <div data-solid="chat" className={cn("w-[min(92vw,22rem)] max-h-[70vh] overflow-y-auto rounded-3xl border shadow-xl p-3 space-y-2", theme === 'dark' ? "bg-slate-900 border-slate-700 text-slate-100" : "bg-white border-purple-100 text-slate-800")}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-black text-xs flex items-center gap-1">{isAdminEmail(user?.email) && <Sparkles className="w-3.5 h-3.5 text-purple-500" />}{th ? 'ถามด่วน' : 'Quick help'}{isAdminEmail(user?.email) && <span className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white text-[9px] font-black">AI</span>}</span>
+                  <div className="flex items-center gap-1.5">
+                    {isAdminEmail(user?.email) && (
+                      <button type="button" onClick={() => { setQuickOpen(false); setActiveTab('ai-chat'); }} className="px-2.5 py-1 rounded-full bg-purple-600 text-white text-[11px] font-black active:scale-95"><span className="inline-flex items-center gap-1"><Bot className="w-3.5 h-3.5" />{th ? 'ถาม AI' : 'Ask AI'}</span></button>
+                    )}
+                    <button type="button" onClick={() => setQuickOpen(false)} className="text-xs font-black px-2 opacity-60 hover:opacity-100" aria-label="Close">✕</button>
+                  </div>
+                </div>
+                {isAdminEmail(user?.email) ? (
+                  <p className={cn("text-[10.5px] leading-snug font-bold rounded-xl px-2.5 py-1.5", theme === 'dark' ? "bg-slate-800 text-slate-300" : "bg-purple-50 text-purple-800")}>
+                    {th ? 'ถามเรื่องตารางสอน คาบว่าง ครูคู่สอน เวลาคาบ และจำนวนการประเมิน ตอบจากข้อมูลในชีทโดยตรง ส่วนคำถามอื่นๆ ให้ AI ช่วยตอบ (ส่งข้อมูลตารางสอนและผลประเมินของภาคเรียนที่เลือกให้ AI ประกอบการตอบ) AI อาจตอบผิดได้ ควรตรวจสอบก่อนใช้งาน' : 'Timetable, free periods, co-teachers, period times and evaluation counts are answered straight from the sheets. Anything else is answered by AI, which receives the selected semester\'s schedule and evaluation data. AI can be wrong, so double-check before relying on it.'}
+                  </p>
+                ) : (
+                  <p className={cn("text-[10.5px] leading-snug font-bold rounded-xl px-2.5 py-1.5", theme === 'dark' ? "bg-slate-800 text-slate-300" : "bg-purple-50 text-purple-800")}>
+                  {th
+                    ? 'ตอบจากข้อมูลในชีทตารางสอนและชีทการประเมินของภาคเรียนที่เลือกเท่านั้น เช่น ตารางสอน คาบว่าง ครูคู่สอน เวลาคาบ และจำนวนการประเมิน ไม่ใช้ AI และไม่แสดงคะแนนหรือความคิดเห็นรายบุคคล'
+                    : 'Answers come only from the schedule and evaluation sheets of the selected semester: timetables, free periods, co-teachers, period times and evaluation counts. No AI, and no individual scores or comments.'}
+                </p>
+                )}
+                <form className="flex gap-1.5" onSubmit={(ev) => { ev.preventDefault(); if (quickInput.trim()) { setQuickAsk(quickInput.trim()); setQuickQ(null); } }}>
+                  <input value={quickInput} onChange={(ev) => setQuickInput(ev.target.value)} placeholder={isAdminEmail(user?.email) ? (th ? 'ถามได้ทุกเรื่อง เช่น ห้อง 1/2 วันพุธ หรือร่างข้อความ' : 'Ask anything, e.g. class 1/2 Wednesday') : (th ? 'พิมพ์ถาม เช่น ห้อง 1/2 วันพุธ' : 'Type, e.g. class 1/2 Wednesday')} className={cn("flex-1 min-w-0 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold outline-none", theme === 'dark' ? "bg-slate-800 border-slate-600 text-slate-100" : "bg-white border-purple-200 text-slate-800")} />
+                  <button type="submit" className="px-3 py-1.5 rounded-xl bg-purple-600 text-white text-[11px] font-black active:scale-95">{th ? 'ถาม' : 'Ask'}</button>
+                </form>
+                <select
+                  value={quickAsk ? '' : (quickQ || '')}
+                  onChange={(ev) => { setQuickQ(ev.target.value || null); setQuickAsk(''); }}
+                  className={cn("w-full rounded-xl border px-2.5 py-1.5 text-[11px] font-bold outline-none", theme === 'dark' ? "bg-slate-800 border-slate-600 text-slate-100" : "bg-white border-purple-200 text-slate-800")}
+                >
+                  <option value="">{th ? 'เลือกจากตัวอย่างคำถาม…' : 'Pick an example question…'}</option>
+                  {qs.map(([id, label]) => (
+                    <option key={id} value={id}>{label}</option>
+                  ))}
+                </select>
+                {!quickAsk && (['tSched', 'tFree', 'tCo', 'tEval'].includes(quickQ || '') || quickQ === 'cSched') && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {quickQ === 'cSched' ? (
+                      <select value={quickClass} onChange={(ev) => setQuickClass(ev.target.value)} className={selCls}>
+                        <option value="">{th ? 'เลือกห้อง' : 'Choose class'}</option>
+                        {classes.map(c => (<option key={c} value={c}>{c}</option>))}
+                      </select>
+                    ) : (
+                      <select value={quickTeacher} onChange={(ev) => setQuickTeacher(ev.target.value)} className={selCls}>
+                        <option value="">{th ? 'เลือกครู' : 'Choose teacher'}</option>
+                        {names.map(n => (<option key={n} value={n}>{shortName(n)}</option>))}
+                      </select>
+                    )}
+                    {showDay && (
+                      <select value={quickDay} onChange={(ev) => setQuickDay(ev.target.value)} className={selCls}>
+                        <option value="today">{th ? 'วันนี้' : 'Today'}</option>
+                        <option value="all">{th ? 'ทั้งสัปดาห์' : 'Whole week'}</option>
+                        {dayOrder.map(k => (<option key={k} value={k}>{dLabel(k)}</option>))}
+                      </select>
+                    )}
+                  </div>
+                )}
+                {hasAnswer && lines.length > 0 && (
+                  <div className={cn("rounded-2xl p-2.5 text-[11px] font-bold space-y-1", theme === 'dark' ? "bg-slate-800" : "bg-slate-50")}>
+                    {lines.map((l, i) => (<div key={i}>{l}</div>))}
+                  </div>
+                )}
+                {unknown && !!quickAsk && isAdminEmail(user?.email) && (
+                  <QuickAiAnswer question={quickAsk} lang={lang} theme={theme} semester={chatbotSemester} ctx={{ semester: semesterLabel(selectedSemester, lang), teacherEvaluation: teacherData || null, studentEvaluation: studentData || null, schedule: scheduleData || null, newsAnnouncements: news || null }} />
+                )}
+              </div>
+            );
+          })()}
+          <>
+            <style>{`.wl-orb{background:none;border:none;cursor:grab;padding:0;display:block;-webkit-tap-highlight-color:transparent}
+.wl-orb .bloom-container{position:relative;transition:all .2s ease-in-out;display:flex;align-items:center;gap:9px;padding:5px 17px 5px 5px;border-radius:999px;background:linear-gradient(60deg,rgba(221,214,254,.62) 0%,rgba(252,231,243,.62) 100%);-webkit-backdrop-filter:blur(12px) saturate(160%);backdrop-filter:blur(12px) saturate(160%);border:1px solid rgba(255,255,255,.75);box-shadow:rgba(167,139,250,.32) 0 8px 22px,inset 0 1px 2px rgba(255,255,255,.9)}
+.dark .wl-orb .bloom-container{background:linear-gradient(60deg,rgba(139,92,246,.32) 0%,rgba(236,72,153,.26) 100%);border-color:rgba(255,255,255,.22);box-shadow:rgba(139,92,246,.35) 0 8px 22px,inset 0 1px 2px rgba(255,255,255,.25)}
+.wl-orb .pill-label{font-size:14px;font-weight:700;letter-spacing:.01em;white-space:nowrap;color:#7c3aed;text-shadow:0 1px 0 rgba(255,255,255,.7);pointer-events:none;user-select:none}
+.dark .wl-orb .pill-label{color:#f3e8ff;text-shadow:none}
+.dark .wl-orb .button-container-main{border-color:rgba(255,255,255,.4);box-shadow:inset 0 0 6px rgba(236,72,153,.25)}
+.wl-orb .button-container-main{width:40px;flex-shrink:0;aspect-ratio:1;border-radius:50%;overflow:hidden;position:relative;display:grid;place-content:center;border:2px solid rgba(255,255,255,.7);box-shadow:inset 0 0 6px rgba(167,139,250,.25);transform:rotate(-45deg);transition:all .5s ease-in-out}
+.wl-orb .button-inner{height:26px;aspect-ratio:1;border-radius:50%;position:relative;box-shadow:rgba(167,139,250,.35) -4px 3px 6px 0;transition:all .5s ease-in-out}
+.wl-orb .back{position:absolute;inset:0;border-radius:50%;background:linear-gradient(60deg,rgb(221,214,254) 0%,rgb(252,231,243) 100%)}
+.wl-orb .front{position:absolute;inset:3px;border-radius:50%;background:linear-gradient(60deg,rgb(167,139,250) 0%,rgb(249,168,212) 100%);display:grid;place-content:center}
+.wl-orb .svg{stroke:#fff;fill:none;opacity:.9;width:13px;height:13px;transform:rotate(45deg);transition:all .2s ease-in}
+.wl-orb .button-glass{position:absolute;inset:0;background:linear-gradient(90deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.888) 100%);transform:translate(0%,-50%) rotate(0deg);transform-origin:bottom center;transition:all .5s ease-in-out}
+.wl-orb .bloom{height:1px;width:1px;position:absolute;background:white}
+.wl-orb .bloom1{top:4px;right:8px;box-shadow:rgba(255,255,255,.8) 0 0 4px 4px,rgba(255,255,255,.8) 0 0 8px 8px}
+.wl-orb .bloom2{bottom:4px;left:8px;box-shadow:rgba(255,255,255,.4) 0 0 4px 4px,rgba(255,255,255,.4) 0 0 12px 8px}
+.wl-orb .bloom-container:hover{transform:scale(1.1)}
+.wl-orb .bloom-container:hover .button-glass{transform:translate(0%,-40%)}
+.wl-orb .bloom-container:hover .svg{opacity:1;filter:drop-shadow(0 0 4px white)}
+.wl-orb:active{cursor:grabbing}
+.wl-orb .bloom-container:active{transform:scale(.92)}
+.wl-orb .bloom-container:active .button-inner{transform:scale(1.2)}`}</style>
+            <div
+              className="flex items-center gap-2"
+              onMouseEnter={() => setQuickHover(true)}
+              onMouseLeave={() => setQuickHover(false)}
+            >
+              <AnimatePresence>
+                {false && (quickHint || quickHover) && !quickOpen && (
+                  <motion.span
+                    key="quick-hint"
+                    initial={{ opacity: 0, x: 8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 8 }}
+                    transition={{ duration: 0.25 }}
+                    className={cn(
+                      "pointer-events-none select-none whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] font-medium",
+                      theme === 'dark' ? "bg-white/10 text-purple-200" : "bg-white/60 text-purple-500"
+                    )}
+                  >
+                    {lang === 'th' ? 'ถามด่วน' : 'Ask'}
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            <button
+              type="button"
+              onClick={() => { if (quickDragged.current) return; setQuickOpen(v => !v); }}
+              className="wl-orb"
+              aria-label={lang === 'th' ? 'ถามด่วน' : 'Quick help'}
+              title={lang === 'th' ? 'ถามด่วน' : 'Quick help'}
+            >
+              <span className="bloom-container">
+                <span className="button-container-main">
+                  <span className="button-inner">
+                    <span className="back" />
+                    <span className="front"><Search className="svg" /></span>
+                  </span>
+                </span>
+                <span className="pill-label">{isAdminEmail(user?.email) ? (lang === 'th' ? 'ถาม AI' : 'Ask AI') : (lang === 'th' ? 'ถามด่วน' : 'Ask')}</span>
+              </span>
+            </button>
+            </div>
+          </>
+        </motion.div>
+      )}
     </div>
   );
 }
