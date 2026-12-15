@@ -9742,7 +9742,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                               Knight
                             </p>
                             <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-400 dark:text-slate-500")}>
-                              <span className="sm:hidden">{lang === 'th' ? 'อัศวินผู้รักงานนิเทศ' : 'Standards guardian'}</span><span className="hidden sm:inline">{lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honorable evaluator protecting standards'}</span>
+                              <span className="sm:hidden">{lang === 'th' ? 'อัศวินผู้รักงานนิเทศ' : 'Standards guardian'}</span><span className="hidden sm:inline">{lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honourable evaluator protecting standards'}</span>
                             </p>
                           </div>
                         </div>
