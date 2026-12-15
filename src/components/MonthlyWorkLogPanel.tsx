@@ -41,6 +41,7 @@ import { appendSpreadsheetData } from '../services/sheetsService';
 import { isAdminEmail } from '../constants/access';
 import { cn } from '../lib/utils';
 import { cleanForeignName, nameKey, type TeacherReport } from './ReportPanel';
+import { loadSavedReportTemplate, type ReportTemplateId } from './ReportPdfTemplates';
 
 export interface WorkLogEntry {
   id: string;
@@ -362,6 +363,177 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+const PDF_FONT_STACK = '"Sarabun","Noto Sans Thai","Quicksand",system-ui,sans-serif';
+
+interface WorkLogPdfPalette {
+  pageBg: string;
+  ink: string;
+  titleInk: string;
+  subInk: string;
+  mutedInk: string;
+  headBg: string;
+  headBorder: string;
+  kickerCol: string;
+  stripBg: string;
+  stripBorder: string;
+  stripDiv: string;
+  skyBg: string;
+  skyBorder: string;
+  skyInk: string;
+  mintBg: string;
+  mintBorder: string;
+  mintInk: string;
+  cardBorder: string;
+  thBg: string;
+  thInk: string;
+  thBorder: string;
+  rowAltBg: string;
+  cellBorder: string;
+  sigHeadBg: string;
+  sigHeadInk: string;
+  sigBorder: string;
+  sigSubBg: string;
+}
+
+function getWorkLogPdfPalette(template: ReportTemplateId): WorkLogPdfPalette {
+  if (template === 'peach') {
+    return {
+      pageBg: '#FFFDF9',
+      ink: '#3B322E',
+      titleInk: '#332A26',
+      subInk: '#6E625B',
+      mutedInk: '#8C7E75',
+      headBg: '#FDEEE6',
+      headBorder: '#F5D6C6',
+      kickerCol: '#C97659',
+      stripBg: '#F9F4EC',
+      stripBorder: '#ECE2D4',
+      stripDiv: '#E2D4C1',
+      skyBg: '#FDECE3',
+      skyBorder: '#F3D2C1',
+      skyInk: '#B86245',
+      mintBg: '#E7F4EE',
+      mintBorder: '#CBE5D8',
+      mintInk: '#2E6F56',
+      cardBorder: '#EAE0D2',
+      thBg: '#F6E7DC',
+      thInk: '#5C3B2E',
+      thBorder: '#EBD3C3',
+      rowAltBg: '#FDF9F3',
+      cellBorder: '#F0E7DB',
+      sigHeadBg: '#E7F4EE',
+      sigHeadInk: '#2E6F56',
+      sigBorder: '#CBE5D8',
+      sigSubBg: '#FBF8F3',
+    };
+  }
+  if (template === 'sky') {
+    return {
+      pageBg: '#FFFFFF',
+      ink: '#1E293B',
+      titleInk: '#1E293B',
+      subInk: '#475569',
+      mutedInk: '#64748B',
+      headBg: '#EBF5FC',
+      headBorder: '#D3E9F5',
+      kickerCol: '#3B78C8',
+      stripBg: '#F4F9FD',
+      stripBorder: '#DCECF7',
+      stripDiv: '#CBE2F2',
+      skyBg: '#E2F1FC',
+      skyBorder: '#C7E2F6',
+      skyInk: '#255E9E',
+      mintBg: '#E6F8F1',
+      mintBorder: '#CBEFE1',
+      mintInk: '#1E6E54',
+      cardBorder: '#D8E8F4',
+      thBg: '#E2F1FC',
+      thInk: '#1E4E8C',
+      thBorder: '#C8E1F4',
+      rowAltBg: '#F7FBFE',
+      cellBorder: '#E5EFF7',
+      sigHeadBg: '#E6F8F1',
+      sigHeadInk: '#1E6E54',
+      sigBorder: '#CBEFE1',
+      sigSubBg: '#F8FBFE',
+    };
+  }
+  if (template === 'blush') {
+    return {
+      pageBg: '#FFFEFD',
+      ink: '#352F36',
+      titleInk: '#312832',
+      subInk: '#6E5F68',
+      mutedInk: '#8A7A84',
+      headBg: '#FCEEF3',
+      headBorder: '#F5D7E2',
+      kickerCol: '#B95D7E',
+      stripBg: '#F7F1E7',
+      stripBorder: '#EBE0D0',
+      stripDiv: '#E0D2BE',
+      skyBg: '#FCEAF1',
+      skyBorder: '#F3CEDD',
+      skyInk: '#A3486A',
+      mintBg: '#E8F6F0',
+      mintBorder: '#CCEBD9',
+      mintInk: '#256D53',
+      cardBorder: '#EFE1E7',
+      thBg: '#F8E4EC',
+      thInk: '#7D3551',
+      thBorder: '#EED0DC',
+      rowAltBg: '#FDF8FA',
+      cellBorder: '#F3E7EC',
+      sigHeadBg: '#E8F6F0',
+      sigHeadInk: '#256D53',
+      sigBorder: '#CCEBD9',
+      sigSubBg: '#FBF7F8',
+    };
+  }
+  // Default: Lavender Executive (Soft Lilac + Powder Sky + Fresh Mint — Report Center default)
+  return {
+    pageBg: '#FFFFFF',
+    ink: '#2D2545',
+    titleInk: '#281F44',
+    subInk: '#5B527A',
+    mutedInk: '#6B6385',
+    headBg: '#F4F0FF',
+    headBorder: '#E7DFFA',
+    kickerCol: '#7C5CCF',
+    stripBg: '#F8F6FF',
+    stripBorder: '#EAE2FA',
+    stripDiv: '#E4DBFA',
+    skyBg: '#E8F4FE',
+    skyBorder: '#D4E8FA',
+    skyInk: '#255E9E',
+    mintBg: '#E6F8F1',
+    mintBorder: '#CBEFE1',
+    mintInk: '#1E6E54',
+    cardBorder: '#E4DAFB',
+    thBg: '#EDE6FE',
+    thInk: '#4C3B80',
+    thBorder: '#DDD2FA',
+    rowAltBg: '#FAF8FF',
+    cellBorder: '#EEE9F8',
+    sigHeadBg: '#E6F8F1',
+    sigHeadInk: '#1E6E54',
+    sigBorder: '#D3EFE4',
+    sigSubBg: '#FAF8FF',
+  };
+}
+
+function estimateWorkLogRowHeight(entry: WorkLogEntry): number {
+  const detailsText = (entry.details || '—').trim();
+  const remarkText = (entry.remark || '—').trim();
+  const detailLines = detailsText
+    .split('\n')
+    .reduce((acc, part) => acc + Math.max(1, Math.ceil(part.length / 44)), 0);
+  const remarkLines = remarkText
+    .split('\n')
+    .reduce((acc, part) => acc + Math.max(1, Math.ceil(part.length / 17)), 0);
+  const lines = Math.max(1, detailLines, remarkLines);
+  return 11 + lines * 14.5;
+}
+
 function buildMonthlyWorkLogPdfPages(args: {
   teacherName: string;
   submitterName: string;
@@ -393,72 +565,114 @@ function buildMonthlyWorkLogPdfPages(args: {
     th,
   } = args;
 
+  const pal = getWorkLogPdfPalette(loadSavedReportTemplate());
   const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
   const weekdayCount = sorted.filter((e) => e.dayType === 'weekday').length;
   const specialCount = sorted.filter((e) => e.dayType === 'special').length;
+  const filledCount = sorted.filter((e) => e.details.trim().length > 0 || e.remark.trim().length > 0).length;
   const monthLabel = formatMonthLabel(monthKey, th);
+  const issuedDate = new Date().toLocaleDateString(th ? 'th-TH' : 'en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 
-  // Split rows cleanly across pages so signatures never get cramped or clipped
-  const ROWS_PER_FIRST_PAGE = 16;
-  const ROWS_PER_NEXT_PAGE = 20;
+  // Dynamic height-aware pagination so a full month (up to ~26 single-line rows) + 4 signatures fit cleanly on 1 A4 page,
+  // and multi-line months split smoothly without clipping or overflowing.
+  const PAGE1_BODY_BUDGET = 890;
+  const NEXT_PAGE_BODY_BUDGET = 965;
+  const SIG_BLOCK_HEIGHT = 166;
+
   const chunks: WorkLogEntry[][] = [];
+  const chunkHeights: number[] = [];
+
   if (sorted.length === 0) {
     chunks.push([]);
+    chunkHeights.push(44);
   } else {
-    chunks.push(sorted.slice(0, ROWS_PER_FIRST_PAGE));
-    let idx = ROWS_PER_FIRST_PAGE;
-    while (idx < sorted.length) {
-      chunks.push(sorted.slice(idx, idx + ROWS_PER_NEXT_PAGE));
-      idx += ROWS_PER_NEXT_PAGE;
+    let current: WorkLogEntry[] = [];
+    let currentH = 0;
+    for (const row of sorted) {
+      const rh = estimateWorkLogRowHeight(row);
+      const budget = chunks.length === 0 ? PAGE1_BODY_BUDGET : NEXT_PAGE_BODY_BUDGET;
+      if (current.length > 0 && currentH + rh > budget) {
+        chunks.push(current);
+        chunkHeights.push(currentH);
+        current = [row];
+        currentH = rh;
+      } else {
+        current.push(row);
+        currentH += rh;
+      }
+    }
+    if (current.length > 0) {
+      chunks.push(current);
+      chunkHeights.push(currentH);
     }
   }
 
-  // If last chunk has too many rows (> 12) for the 4-person signature block, place signatures on an extra clean page or keep when <= 12
-  const sigFitsOnLastPage = chunks[chunks.length - 1].length <= 13;
+  const lastPageBudget = chunks.length === 1 ? PAGE1_BODY_BUDGET : NEXT_PAGE_BODY_BUDGET;
+  const lastChunkH = chunkHeights[chunkHeights.length - 1] || 0;
+  const sigFitsOnLastPage = lastChunkH + SIG_BLOCK_HEIGHT <= lastPageBudget;
   const totalPages = sigFitsOnLastPage ? chunks.length : chunks.length + 1;
 
-  const renderSignatureBlock = () => `
-    <div style="margin-top:20px; padding:16px 18px; border:1px solid #DDD6FE; border-radius:14px; background:#FAF8FF;">
-      <div style="font-size:11px; font-weight:800; color:#5B21B6; margin-bottom:14px; letter-spacing:0.02em;">
-        ${th ? 'ส่วนลงชื่อผู้รายงานและคณะผู้รับรองผลการปฏิบัติงาน' : 'Certification & Signatures'}
+  const renderSigCard = (badge: string, name: string, role: string, accentBg: string, accentCol: string) => `
+    <div style="flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:space-between; text-align:center; padding:8px 6px 9px; background:${pal.sigSubBg}; border:1px solid ${pal.cellBorder}; border-radius:10px; box-sizing:border-box;">
+      <div style="display:inline-flex; align-items:center; justify-content:center; padding:2px 8px 3px; border-radius:999px; background:${accentBg}; color:${accentCol}; font-size:9.5px; font-weight:700; line-height:1.25;">
+        ${badge}
       </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:18px 26px;">
-        <div style="text-align:center; padding:10px 8px; background:#FFFFFF; border:1px solid #EDE9FE; border-radius:10px;">
-          <div style="font-size:10px; font-weight:800; color:#6D28D9; margin-bottom:22px;">
-            ${th ? 'ผู้กรอกข้อมูล / ผู้รายงาน' : 'Submitted By'}
-          </div>
-          <div style="font-size:11px; color:#334155;">${th ? 'ลงชื่อ' : 'Signed'} ..............................................</div>
-          <div style="font-size:11px; font-weight:700; color:#0F172A; margin-top:4px;">( ${escapeHtml(submitterName || teacherName || '........................................')} )</div>
-          <div style="font-size:9.5px; color:#64748B; margin-top:2px;">${escapeHtml(position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'))}</div>
-          <div style="font-size:9px; color:#94A3B8; margin-top:3px;">${th ? 'วันที่ ......... / ................... / .............' : 'Date ......... / ................... / .............'}</div>
+      <div style="width:100%; margin-top:22px;">
+        <div style="font-size:9.5px; font-weight:500; color:${pal.subInk}; line-height:1.3; white-space:nowrap;">
+          ${th ? 'ลงชื่อ' : 'Signed'} ...............................
         </div>
-        <div style="text-align:center; padding:10px 8px; background:#FFFFFF; border:1px solid #EDE9FE; border-radius:10px;">
-          <div style="font-size:10px; font-weight:800; color:#0F766E; margin-bottom:22px;">
-            ${th ? 'ผู้รับรองคนที่ 1' : 'Certifier 1'}
-          </div>
-          <div style="font-size:11px; color:#334155;">${th ? 'ลงชื่อ' : 'Signed'} ..............................................</div>
-          <div style="font-size:11px; font-weight:700; color:#0F172A; margin-top:4px;">( ${escapeHtml(certifier1Name || '........................................')} )</div>
-          <div style="font-size:9.5px; color:#64748B; margin-top:2px;">${escapeHtml(certifier1Role || (th ? 'ผู้รับรองคนที่ 1' : 'Certifier 1'))}</div>
-          <div style="font-size:9px; color:#94A3B8; margin-top:3px;">${th ? 'วันที่ ......... / ................... / .............' : 'Date ......... / ................... / .............'}</div>
+        <div style="font-size:10px; font-weight:700; color:${pal.titleInk}; line-height:1.3; margin-top:4px; word-break:break-word;">
+          ( ${escapeHtml(name || '...............................')} )
         </div>
-        <div style="text-align:center; padding:10px 8px; background:#FFFFFF; border:1px solid #EDE9FE; border-radius:10px;">
-          <div style="font-size:10px; font-weight:800; color:#0F766E; margin-bottom:22px;">
-            ${th ? 'ผู้รับรองคนที่ 2' : 'Certifier 2'}
-          </div>
-          <div style="font-size:11px; color:#334155;">${th ? 'ลงชื่อ' : 'Signed'} ..............................................</div>
-          <div style="font-size:11px; font-weight:700; color:#0F172A; margin-top:4px;">( ${escapeHtml(certifier2Name || '........................................')} )</div>
-          <div style="font-size:9.5px; color:#64748B; margin-top:2px;">${escapeHtml(certifier2Role || (th ? 'ผู้รับรองคนที่ 2' : 'Certifier 2'))}</div>
-          <div style="font-size:9px; color:#94A3B8; margin-top:3px;">${th ? 'วันที่ ......... / ................... / .............' : 'Date ......... / ................... / .............'}</div>
+        <div style="font-size:8.8px; font-weight:500; color:${pal.subInk}; line-height:1.25; margin-top:2px; word-break:break-word;">
+          ${escapeHtml(role)}
         </div>
-        <div style="text-align:center; padding:10px 8px; background:#FFFFFF; border:1px solid #EDE9FE; border-radius:10px;">
-          <div style="font-size:10px; font-weight:800; color:#0F766E; margin-bottom:22px;">
-            ${th ? 'ผู้รับรองคนที่ 3' : 'Certifier 3'}
-          </div>
-          <div style="font-size:11px; color:#334155;">${th ? 'ลงชื่อ' : 'Signed'} ..............................................</div>
-          <div style="font-size:11px; font-weight:700; color:#0F172A; margin-top:4px;">( ${escapeHtml(certifier3Name || '........................................')} )</div>
-          <div style="font-size:9.5px; color:#64748B; margin-top:2px;">${escapeHtml(certifier3Role || (th ? 'ผู้รับรองคนที่ 3' : 'Certifier 3'))}</div>
-          <div style="font-size:9px; color:#94A3B8; margin-top:3px;">${th ? 'วันที่ ......... / ................... / .............' : 'Date ......... / ................... / .............'}</div>
+        <div style="font-size:8.5px; font-weight:500; color:${pal.mutedInk}; line-height:1.25; margin-top:3px; white-space:nowrap;">
+          ${th ? 'วันที่ ...... / ......... / .........' : 'Date ...... / ......... / .........'}
         </div>
+      </div>
+    </div>
+  `;
+
+  const renderSignatureBlock = () => `
+    <div style="margin-top:11px; border:1px solid ${pal.sigBorder}; border-radius:14px; overflow:hidden; background:#FFFFFF;">
+      <div style="background:${pal.sigHeadBg}; color:${pal.sigHeadInk}; font-size:11px; font-weight:700; padding:5px 14px 6px; line-height:1.3; display:flex; align-items:center; justify-content:space-between;">
+        <span>${th ? 'ส่วนลงชื่อผู้กรอกข้อมูลและคณะผู้รับรองผลการปฏิบัติงาน' : 'Signatures & Certification'}</span>
+        <span style="font-size:9.5px; font-weight:600; opacity:0.85;">${escapeHtml(monthLabel)}</span>
+      </div>
+      <div style="display:flex; align-items:stretch; gap:8px; padding:9px 10px 10px; box-sizing:border-box;">
+        ${renderSigCard(
+          th ? 'ผู้กรอกข้อมูล' : 'Submitted By',
+          submitterName || teacherName,
+          position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'),
+          pal.thBg,
+          pal.thInk
+        )}
+        ${renderSigCard(
+          th ? 'ผู้รับรองคนที่ 1' : 'Certifier 1',
+          certifier1Name,
+          certifier1Role || (th ? 'ผู้รับรองคนที่ 1' : 'Certifier 1'),
+          pal.skyBg,
+          pal.skyInk
+        )}
+        ${renderSigCard(
+          th ? 'ผู้รับรองคนที่ 2' : 'Certifier 2',
+          certifier2Name,
+          certifier2Role || (th ? 'ผู้รับรองคนที่ 2' : 'Certifier 2'),
+          pal.skyBg,
+          pal.skyInk
+        )}
+        ${renderSigCard(
+          th ? 'ผู้รับรองคนที่ 3' : 'Certifier 3',
+          certifier3Name,
+          certifier3Role || (th ? 'ผู้รับรองคนที่ 3' : 'Certifier 3'),
+          pal.mintBg,
+          pal.mintInk
+        )}
       </div>
     </div>
   `;
@@ -470,7 +684,7 @@ function buildMonthlyWorkLogPdfPages(args: {
     const pageEl = document.createElement('div');
     pageEl.setAttribute(
       'style',
-      'width:794px; min-height:1123px; background:#FFFFFF; color:#0F172A; font-family:"Sarabun","Noto Sans Thai",system-ui,sans-serif; padding:34px 36px 28px 36px; box-sizing:border-box; display:flex; flex-direction:column; justify-content:space-between;'
+      `width:794px; height:1123px; box-sizing:border-box; padding:22px 34px 44px; background:${pal.pageBg}; color:${pal.ink}; position:relative; overflow:hidden; font-family:${PDF_FONT_STACK};`
     );
 
     const chunk = chunks[p] || null;
@@ -479,34 +693,49 @@ function buildMonthlyWorkLogPdfPages(args: {
     const headerHtml =
       p === 0
         ? `
-          <div style="border-bottom:2px solid #8B5CF6; padding-bottom:12px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:flex-end; gap:12px;">
-            <div>
-              <div style="font-size:10px; font-weight:800; color:#7C3AED; letter-spacing:0.06em; text-transform:uppercase;">
-                ${th ? 'แบบรายงานการปฏิบัติงานประจำเดือน · ครูชาวต่างชาติ' : 'Monthly Foreign Teacher Work Log'}
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:14px; background:${pal.headBg}; border:1px solid ${pal.headBorder}; border-radius:18px; padding:12px 18px; margin-bottom:8px; box-sizing:border-box;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:11px; font-weight:700; color:${pal.kickerCol}; line-height:1.3;">
+                ${th ? 'แบบรายงานการปฏิบัติงานประจำเดือนครูชาวต่างชาติ' : 'Foreign Teacher Monthly Work Log'}
               </div>
-              <div style="font-size:20px; font-weight:900; color:#1E1B4B; margin-top:2px;">
+              <div style="font-size:21px; font-weight:700; line-height:1.2; color:${pal.titleInk}; margin-top:2px;">
                 ${escapeHtml(teacherName)}
               </div>
-              <div style="font-size:11px; color:#475569; margin-top:2px;">
-                ${th ? 'ผู้กรอกข้อมูล' : 'Submitted by'}: <strong style="color:#0F172A;">${escapeHtml(submitterName || teacherName)}</strong> · ${escapeHtml(position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'))}
+              <div style="font-size:10.5px; font-weight:600; color:${pal.subInk}; margin-top:3px; line-height:1.3;">
+                ${escapeHtml(monthLabel)} · ${escapeHtml(semesterLabelText)} · ${th ? 'ออกรายงาน ' : 'Issued '}${escapeHtml(issuedDate)}
               </div>
             </div>
-            <div style="text-align:right;">
-              <div style="font-size:13px; font-weight:800; color:#5B21B6;">${escapeHtml(monthLabel)}</div>
-              <div style="font-size:10px; color:#64748B; margin-top:2px;">${escapeHtml(semesterLabelText)}</div>
-              <div style="font-size:10px; font-weight:700; color:#0F766E; margin-top:3px;">
-                ${th ? `วันปกติ ${weekdayCount} วัน · งานพิเศษ ${specialCount} รายการ` : `${weekdayCount} weekdays · ${specialCount} special duties`}
+            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+              <div style="min-width:74px; text-align:center; background:${pal.skyBg}; border:1px solid ${pal.skyBorder}; border-radius:12px; padding:6px 10px 7px; box-sizing:border-box;">
+                <div style="font-size:15px; font-weight:700; color:${pal.skyInk}; line-height:1.15; font-variant-numeric:tabular-nums;">${weekdayCount}</div>
+                <div style="font-size:9px; font-weight:600; color:${pal.subInk}; margin-top:2px; line-height:1.2;">${th ? 'วันปกติ' : 'Weekdays'}</div>
               </div>
+              <div style="min-width:74px; text-align:center; background:${pal.mintBg}; border:1px solid ${pal.mintBorder}; border-radius:12px; padding:6px 10px 7px; box-sizing:border-box;">
+                <div style="font-size:15px; font-weight:700; color:${pal.mintInk}; line-height:1.15; font-variant-numeric:tabular-nums;">${specialCount > 0 ? specialCount : `${filledCount}/${sorted.length}`}</div>
+                <div style="font-size:9px; font-weight:600; color:${pal.subInk}; margin-top:2px; line-height:1.2;">${specialCount > 0 ? (th ? 'งานพิเศษ' : 'Special') : th ? 'กรอกแล้ว' : 'Filled'}</div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex; align-items:center; gap:14px; background:${pal.stripBg}; border:1px solid ${pal.stripBorder}; border-radius:12px; padding:7px 14px 8px; margin-bottom:9px; box-sizing:border-box; font-size:10.5px; line-height:1.3;">
+            <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+              <span style="font-weight:700; color:${pal.kickerCol}; white-space:nowrap;">${th ? 'ผู้กรอกข้อมูล:' : 'Submitted By:'}</span>
+              <span style="font-weight:700; color:${pal.titleInk};">${escapeHtml(submitterName || teacherName)}</span>
+            </div>
+            <div style="width:1px; height:14px; background:${pal.stripDiv}; flex-shrink:0;"></div>
+            <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:0;">
+              <span style="font-weight:700; color:${pal.kickerCol}; white-space:nowrap;">${th ? 'ตำแหน่ง:' : 'Position:'}</span>
+              <span style="font-weight:600; color:${pal.subInk};">${escapeHtml(position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'))}</span>
             </div>
           </div>
         `
         : `
-          <div style="border-bottom:1px solid #DDD6FE; padding-bottom:8px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
-            <div style="font-size:12px; font-weight:800; color:#1E1B4B;">
-              ${escapeHtml(teacherName)} — ${escapeHtml(monthLabel)}
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; background:${pal.headBg}; border:1px solid ${pal.headBorder}; border-radius:14px; padding:9px 16px 10px; margin-bottom:10px; box-sizing:border-box;">
+            <div style="font-size:13px; font-weight:700; color:${pal.titleInk}; line-height:1.25;">
+              ${escapeHtml(teacherName)} · ${escapeHtml(monthLabel)}
             </div>
-            <div style="font-size:10px; color:#64748B;">
-              ${th ? 'บันทึกการปฏิบัติงานประจำเดือน (ต่อ)' : 'Monthly Work Log (cont.)'}
+            <div style="font-size:10px; font-weight:600; color:${pal.subInk}; line-height:1.25;">
+              ${th ? 'แบบรายงานการปฏิบัติงานประจำเดือน (ต่อ)' : 'Monthly Work Log (cont.)'}
             </div>
           </div>
         `;
@@ -515,23 +744,32 @@ function buildMonthlyWorkLogPdfPages(args: {
     if (chunk !== null) {
       const rowsHtml =
         chunk.length === 0
-          ? `<tr><td colspan="5" style="padding:18px; text-align:center; color:#94A3B8; font-size:11px;">${th ? 'ยังไม่มีรายการบันทึกการทำงาน' : 'No work log entries recorded'}</td></tr>`
+          ? `<div style="padding:18px; text-align:center; color:${pal.mutedInk}; font-size:11px;">${th ? 'ยังไม่มีรายการบันทึกการทำงาน' : 'No work log entries recorded'}</div>`
           : chunk
               .map((entry, idx) => {
                 const num = rowOffset + idx + 1;
                 const isSpecial = entry.dayType === 'special';
-                const rowBg = isSpecial ? '#FFFBEB' : idx % 2 === 1 ? '#FAF8FF' : '#FFFFFF';
+                const rowBg = isSpecial ? '#FFFBEB' : idx % 2 === 1 ? pal.rowAltBg : '#FFFFFF';
+                const borderBottom = idx === chunk.length - 1 ? 'none' : `1px solid ${pal.cellBorder}`;
                 return `
-                  <tr style="background:${rowBg};">
-                    <td style="border:1px solid #E2E8F0; padding:6px 6px; text-align:center; font-size:10.5px; font-weight:700; color:#475569; vertical-align:top;">${num}</td>
-                    <td style="border:1px solid #E2E8F0; padding:6px 8px; font-size:10.5px; font-weight:700; color:#1E293B; white-space:nowrap; vertical-align:top;">
-                      ${escapeHtml(formatDateDisplay(entry.date, th))}
-                      ${isSpecial ? `<div style="display:inline-block; margin-left:4px; padding:1px 5px; border-radius:6px; background:#FEF3C7; color:#B45309; font-size:9px; font-weight:800;">${th ? 'งานพิเศษ' : 'Special'}</div>` : ''}
-                    </td>
-                    <td style="border:1px solid #E2E8F0; padding:6px 6px; text-align:center; font-size:10px; color:#334155; white-space:nowrap; vertical-align:top;">${escapeHtml(entry.timeRange || '—')}</td>
-                    <td style="border:1px solid #E2E8F0; padding:6px 8px; font-size:10.5px; color:#0F172A; line-height:1.45; vertical-align:top;">${escapeHtml(entry.details || '—')}</td>
-                    <td style="border:1px solid #E2E8F0; padding:6px 8px; font-size:10px; color:#475569; line-height:1.4; vertical-align:top;">${escapeHtml(entry.remark || '—')}</td>
-                  </tr>
+                  <div style="display:flex; align-items:stretch; background:${rowBg}; border-bottom:${borderBottom}; min-height:25px; box-sizing:border-box;">
+                    <div style="width:6%; flex-shrink:0; border-right:1px solid ${pal.cellBorder}; padding:3px 4px 5px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:10px; font-weight:700; color:${pal.subInk}; line-height:1.28; font-variant-numeric:tabular-nums; box-sizing:border-box;">
+                      ${num}
+                    </div>
+                    <div style="width:19%; flex-shrink:0; border-right:1px solid ${pal.cellBorder}; padding:3px 7px 5px; display:flex; align-items:center; justify-content:center; gap:4px; text-align:center; font-size:10px; font-weight:700; color:${pal.titleInk}; line-height:1.28; white-space:nowrap; box-sizing:border-box;">
+                      <span>${escapeHtml(formatDateDisplay(entry.date, th))}</span>
+                      ${isSpecial ? `<span style="padding:0 4px 1px; border-radius:4px; background:#FEF3C7; color:#B45309; font-size:8.5px; font-weight:700; line-height:1.3;">${th ? 'พิเศษ' : 'Special'}</span>` : ''}
+                    </div>
+                    <div style="width:14%; flex-shrink:0; border-right:1px solid ${pal.cellBorder}; padding:3px 5px 5px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:9.8px; font-weight:500; color:${pal.subInk}; line-height:1.28; white-space:nowrap; font-variant-numeric:tabular-nums; box-sizing:border-box;">
+                      ${escapeHtml(entry.timeRange || '—')}
+                    </div>
+                    <div style="width:43%; flex-shrink:0; border-right:1px solid ${pal.cellBorder}; padding:3px 8px 5px; display:flex; align-items:center; justify-content:flex-start; text-align:left; font-size:10px; font-weight:500; color:${pal.ink}; line-height:1.32; word-break:break-word; box-sizing:border-box;">
+                      <span>${escapeHtml(entry.details || '—').replace(/\n/g, '<br/>')}</span>
+                    </div>
+                    <div style="width:18%; flex-shrink:0; padding:3px 8px 5px; display:flex; align-items:center; justify-content:flex-start; text-align:left; font-size:9.8px; font-weight:500; color:${pal.subInk}; line-height:1.3; word-break:break-word; box-sizing:border-box;">
+                      <span>${escapeHtml(entry.remark || '—').replace(/\n/g, '<br/>')}</span>
+                    </div>
+                  </div>
                 `;
               })
               .join('');
@@ -539,34 +777,33 @@ function buildMonthlyWorkLogPdfPages(args: {
       rowOffset += chunk.length;
 
       tableHtml = `
-        <table style="width:100%; border-collapse:collapse; table-layout:fixed;">
-          <colgroup>
-            <col style="width:6%;" />
-            <col style="width:19%;" />
-            <col style="width:14%;" />
-            <col style="width:43%;" />
-            <col style="width:18%;" />
-          </colgroup>
-          <thead>
-            <tr style="background:#F3E8FF; color:#4C1D95;">
-              <th style="border:1px solid #DDD6FE; padding:7px 4px; font-size:10.5px; font-weight:800; text-align:center;">${th ? 'ที่' : 'No.'}</th>
-              <th style="border:1px solid #DDD6FE; padding:7px 8px; font-size:10.5px; font-weight:800; text-align:left;">${th ? 'วัน / วันที่' : 'Date & Day'}</th>
-              <th style="border:1px solid #DDD6FE; padding:7px 6px; font-size:10.5px; font-weight:800; text-align:center;">${th ? 'เวลา' : 'Time'}</th>
-              <th style="border:1px solid #DDD6FE; padding:7px 8px; font-size:10.5px; font-weight:800; text-align:left;">${th ? 'รายละเอียดงานที่ปฏิบัติ' : 'Work Details'}</th>
-              <th style="border:1px solid #DDD6FE; padding:7px 8px; font-size:10.5px; font-weight:800; text-align:left;">${th ? 'หมายเหตุ' : 'Remarks'}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-        </table>
+        <div style="border:1px solid ${pal.cardBorder}; border-radius:14px; overflow:hidden; background:#FFFFFF;">
+          <div style="display:flex; align-items:stretch; background:${pal.thBg}; color:${pal.thInk}; border-bottom:1px solid ${pal.thBorder}; min-height:28px; box-sizing:border-box;">
+            <div style="width:6%; flex-shrink:0; border-right:1px solid ${pal.thBorder}; padding:5px 4px 6px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:10.5px; font-weight:700; line-height:1.25; box-sizing:border-box;">
+              ${th ? 'ที่' : 'No.'}
+            </div>
+            <div style="width:19%; flex-shrink:0; border-right:1px solid ${pal.thBorder}; padding:5px 7px 6px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:10.5px; font-weight:700; line-height:1.25; box-sizing:border-box;">
+              ${th ? 'วัน / วันที่' : 'Date & Day'}
+            </div>
+            <div style="width:14%; flex-shrink:0; border-right:1px solid ${pal.thBorder}; padding:5px 5px 6px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:10.5px; font-weight:700; line-height:1.25; box-sizing:border-box;">
+              ${th ? 'เวลา' : 'Time'}
+            </div>
+            <div style="width:43%; flex-shrink:0; border-right:1px solid ${pal.thBorder}; padding:5px 8px 6px; display:flex; align-items:center; justify-content:flex-start; text-align:left; font-size:10.5px; font-weight:700; line-height:1.25; box-sizing:border-box;">
+              ${th ? 'รายละเอียดงานที่ปฏิบัติ' : 'Work Details'}
+            </div>
+            <div style="width:18%; flex-shrink:0; padding:5px 8px 6px; display:flex; align-items:center; justify-content:flex-start; text-align:left; font-size:10.5px; font-weight:700; line-height:1.25; box-sizing:border-box;">
+              ${th ? 'หมายเหตุ' : 'Remarks'}
+            </div>
+          </div>
+          ${rowsHtml}
+        </div>
       `;
     }
 
     const footerHtml = `
-      <div style="margin-top:16px; padding-top:8px; border-top:1px solid #E2E8F0; display:flex; justify-content:space-between; font-size:9.5px; color:#94A3B8;">
-        <span>WorkLoop · ${th ? 'บันทึกการปฏิบัติงานประจำเดือนครูชาวต่างชาติ' : 'Monthly Foreign Teacher Work Log'}</span>
-        <span>${th ? `หน้า ${p + 1} / ${totalPages}` : `Page ${p + 1} of ${totalPages}`}</span>
+      <div style="position:absolute; left:34px; right:34px; bottom:14px; padding-top:7px; border-top:1px solid ${pal.headBorder}; display:flex; justify-content:space-between; align-items:center; gap:12px; font-size:8.8px; font-weight:600; color:${pal.mutedInk}; line-height:1.3;">
+        <span>WorkLoop · ${th ? 'แบบรายงานการปฏิบัติงานประจำเดือนครูชาวต่างชาติ' : 'Foreign Teacher Monthly Work Log'}</span>
+        <span style="white-space:nowrap;">${escapeHtml(semesterLabelText)} · ${escapeHtml(issuedDate)} · ${th ? `หน้า ${p + 1}/${totalPages}` : `Page ${p + 1}/${totalPages}`}</span>
       </div>
     `;
 
@@ -615,6 +852,7 @@ function buildMonthlyWorkLogDocHtml(args: {
     th,
   } = args;
 
+  const pal = getWorkLogPdfPalette(loadSavedReportTemplate());
   const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
   const monthLabel = formatMonthLabel(monthKey, th);
   const weekdayCount = sorted.filter((e) => e.dayType === 'weekday').length;
@@ -622,29 +860,29 @@ function buildMonthlyWorkLogDocHtml(args: {
 
   const rowsHtml =
     sorted.length === 0
-      ? `<tr><td colspan="5" style="text-align:center; padding:12px; color:#64748b;">${th ? 'ยังไม่มีรายการบันทึกการทำงาน' : 'No work log entries recorded'}</td></tr>`
+      ? `<tr><td colspan="5" style="text-align:center; padding:12px; color:${pal.mutedInk}; vertical-align:middle;">${th ? 'ยังไม่มีรายการบันทึกการทำงาน' : 'No work log entries recorded'}</td></tr>`
       : sorted
           .map((e, i) => {
             const isSpec = e.dayType === 'special';
-            const bg = isSpec ? '#fffbeb' : i % 2 === 1 ? '#faf5ff' : '#ffffff';
+            const bg = isSpec ? '#fffbeb' : i % 2 === 1 ? pal.rowAltBg : '#ffffff';
             const tag = isSpec ? (th ? ' [งานพิเศษ]' : ' [Special]') : '';
             return `<tr style="background:${bg};">
-              <td style="border:1px solid #cbd5e1; padding:6px; text-align:center; vertical-align:top;">${i + 1}</td>
-              <td style="border:1px solid #cbd5e1; padding:6px; vertical-align:top; white-space:nowrap;">${escapeHtml(formatDateDisplay(e.date, th))}${tag}</td>
-              <td style="border:1px solid #cbd5e1; padding:6px; text-align:center; vertical-align:top; white-space:nowrap;">${escapeHtml(e.timeRange || '—')}</td>
-              <td style="border:1px solid #cbd5e1; padding:6px; vertical-align:top;">${escapeHtml(e.details || '—')}</td>
-              <td style="border:1px solid #cbd5e1; padding:6px; vertical-align:top;">${escapeHtml(e.remark || '—')}</td>
+              <td style="border:1px solid ${pal.cellBorder}; padding:6px; text-align:center; vertical-align:middle;">${i + 1}</td>
+              <td style="border:1px solid ${pal.cellBorder}; padding:6px; text-align:center; vertical-align:middle; white-space:nowrap; font-weight:bold;">${escapeHtml(formatDateDisplay(e.date, th))}${tag}</td>
+              <td style="border:1px solid ${pal.cellBorder}; padding:6px; text-align:center; vertical-align:middle; white-space:nowrap;">${escapeHtml(e.timeRange || '—')}</td>
+              <td style="border:1px solid ${pal.cellBorder}; padding:6px 8px; vertical-align:middle;">${escapeHtml(e.details || '—').replace(/\n/g, '<br/>')}</td>
+              <td style="border:1px solid ${pal.cellBorder}; padding:6px 8px; vertical-align:middle;">${escapeHtml(e.remark || '—').replace(/\n/g, '<br/>')}</td>
             </tr>`;
           })
           .join('');
 
   const sigCell = (label: string, name: string, role: string) => `
-    <td style="width:50%; border:1px solid #ddd6fe; padding:12px 10px; text-align:center; vertical-align:top;">
-      <div style="font-weight:bold; color:#4c1d95; margin-bottom:24px;">${label}</div>
-      <div>${th ? 'ลงชื่อ' : 'Signed'} ..............................................</div>
-      <div style="font-weight:bold; margin-top:6px;">( ${escapeHtml(name || '........................................')} )</div>
-      <div style="font-size:11pt; color:#475569; margin-top:3px;">${escapeHtml(role)}</div>
-      <div style="font-size:10pt; color:#64748b; margin-top:4px;">${th ? 'วันที่ ......... / ................... / .............' : 'Date ......... / ................... / .............'}</div>
+    <td style="width:25%; border:1px solid ${pal.cardBorder}; background:${pal.sigSubBg}; padding:10px 6px; text-align:center; vertical-align:middle;">
+      <div style="font-weight:bold; color:${pal.thInk}; margin-bottom:24px; font-size:11pt;">${label}</div>
+      <div style="font-size:11pt;">${th ? 'ลงชื่อ' : 'Signed'} ..........................</div>
+      <div style="font-weight:bold; margin-top:5px; font-size:11pt;">( ${escapeHtml(name || '........................')} )</div>
+      <div style="font-size:10pt; color:${pal.subInk}; margin-top:2px;">${escapeHtml(role)}</div>
+      <div style="font-size:9.5pt; color:${pal.mutedInk}; margin-top:3px;">${th ? 'วันที่ ..... / ........ / ........' : 'Date ..... / ........ / ........'}</div>
     </td>
   `;
 
@@ -654,42 +892,44 @@ function buildMonthlyWorkLogDocHtml(args: {
 <meta charset="utf-8" />
 <title>${escapeHtml(teacherName)} - ${escapeHtml(monthLabel)}</title>
 <style>
-  @page { size: A4 portrait; margin: 1.5cm; }
-  body { font-family: "TH Sarabun New", "Sarabun", "Cordia New", Arial, sans-serif; font-size: 13pt; color: #0f172a; line-height: 1.35; }
-  h1 { font-size: 17pt; margin: 0 0 4px 0; color: #1e1b4b; }
-  .meta { font-size: 12pt; color: #334155; margin-bottom: 12px; }
-  table.log { width: 100%; border-collapse: collapse; font-size: 12pt; }
-  table.log th { background: #f3e8ff; color: #4c1d95; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: left; }
-  table.sigs { width: 100%; border-collapse: separate; border-spacing: 10px; margin-top: 18px; font-size: 12pt; }
+  @page { size: A4 portrait; margin: 1.4cm; }
+  body { font-family: "Sarabun", "TH Sarabun New", "Noto Sans Thai", Arial, sans-serif; font-size: 12pt; color: ${pal.ink}; line-height: 1.35; }
+  .banner { background: ${pal.headBg}; border: 1px solid ${pal.headBorder}; padding: 10px 14px; margin-bottom: 10px; }
+  .kicker { font-size: 11pt; font-weight: bold; color: ${pal.kickerCol}; }
+  h1 { font-size: 17pt; margin: 2px 0; color: ${pal.titleInk}; }
+  .meta { font-size: 11pt; color: ${pal.subInk}; }
+  table.log { width: 100%; border-collapse: collapse; font-size: 11pt; }
+  table.log th { background: ${pal.thBg}; color: ${pal.thInk}; border: 1px solid ${pal.thBorder}; padding: 7px 6px; vertical-align: middle; }
+  table.sigs { width: 100%; border-collapse: separate; border-spacing: 6px; margin-top: 14px; }
 </style>
 </head>
 <body>
-  <h1>${th ? 'แบบรายงานการปฏิบัติงานประจำเดือนครูชาวต่างชาติ' : 'Monthly Foreign Teacher Work Log'}</h1>
-  <div class="meta">
-    <strong>${th ? 'ชื่อครูต่างชาติ' : 'Foreign Teacher'}:</strong> ${escapeHtml(teacherName)} &nbsp;|&nbsp;
-    <strong>${th ? 'ผู้กรอกข้อมูล' : 'Submitted By'}:</strong> ${escapeHtml(submitterName || teacherName)}<br/>
-    <strong>${th ? 'ตำแหน่ง' : 'Position'}:</strong> ${escapeHtml(position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'))} &nbsp;|&nbsp;
-    <strong>${th ? 'ประจำเดือน' : 'Month'}:</strong> ${escapeHtml(monthLabel)} (${escapeHtml(semesterLabelText)})<br/>
-    <strong>${th ? 'สรุป' : 'Summary'}:</strong> ${th ? `วันปกติ ${weekdayCount} วัน · งานพิเศษ ${specialCount} รายการ` : `${weekdayCount} weekdays · ${specialCount} special duties`}
+  <div class="banner">
+    <div class="kicker">${th ? 'แบบรายงานการปฏิบัติงานประจำเดือนครูชาวต่างชาติ' : 'Foreign Teacher Monthly Work Log'}</div>
+    <h1>${escapeHtml(teacherName)}</h1>
+    <div class="meta">
+      <strong>${th ? 'ผู้กรอกข้อมูล' : 'Submitted By'}:</strong> ${escapeHtml(submitterName || teacherName)} &nbsp;|&nbsp;
+      <strong>${th ? 'ตำแหน่ง' : 'Position'}:</strong> ${escapeHtml(position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'))}<br/>
+      <strong>${th ? 'ประจำเดือน' : 'Month'}:</strong> ${escapeHtml(monthLabel)} (${escapeHtml(semesterLabelText)}) &nbsp;|&nbsp;
+      ${th ? `วันปกติ ${weekdayCount} วัน · งานพิเศษ ${specialCount} รายการ` : `${weekdayCount} weekdays · ${specialCount} special duties`}
+    </div>
   </div>
   <table class="log">
     <thead>
       <tr>
         <th style="width:6%; text-align:center;">${th ? 'ที่' : 'No.'}</th>
-        <th style="width:20%;">${th ? 'วัน / วันที่' : 'Date & Day'}</th>
+        <th style="width:19%; text-align:center;">${th ? 'วัน / วันที่' : 'Date & Day'}</th>
         <th style="width:14%; text-align:center;">${th ? 'เวลา' : 'Time'}</th>
-        <th style="width:42%;">${th ? 'รายละเอียดงานที่ปฏิบัติ' : 'Work Details'}</th>
-        <th style="width:18%;">${th ? 'หมายเหตุ' : 'Remarks'}</th>
+        <th style="width:43%; text-align:left;">${th ? 'รายละเอียดงานที่ปฏิบัติ' : 'Work Details'}</th>
+        <th style="width:18%; text-align:left;">${th ? 'หมายเหตุ' : 'Remarks'}</th>
       </tr>
     </thead>
     <tbody>${rowsHtml}</tbody>
   </table>
   <table class="sigs">
     <tr>
-      ${sigCell(th ? 'ผู้กรอกข้อมูล / ผู้รายงาน' : 'Submitted By', submitterName || teacherName, position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'))}
+      ${sigCell(th ? 'ผู้กรอกข้อมูล' : 'Submitted By', submitterName || teacherName, position || (th ? 'ครูชาวต่างชาติ' : 'Foreign Teacher'))}
       ${sigCell(th ? 'ผู้รับรองคนที่ 1' : 'Certifier 1', certifier1Name, certifier1Role || (th ? 'ผู้รับรองคนที่ 1' : 'Certifier 1'))}
-    </tr>
-    <tr>
       ${sigCell(th ? 'ผู้รับรองคนที่ 2' : 'Certifier 2', certifier2Name, certifier2Role || (th ? 'ผู้รับรองคนที่ 2' : 'Certifier 2'))}
       ${sigCell(th ? 'ผู้รับรองคนที่ 3' : 'Certifier 3', certifier3Name, certifier3Role || (th ? 'ผู้รับรองคนที่ 3' : 'Certifier 3'))}
     </tr>

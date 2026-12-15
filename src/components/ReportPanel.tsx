@@ -9,13 +9,12 @@ import type { Semester } from '../constants/semesters';
 import { semesterLabel as semesterLabelOf } from '../constants/semesters';
 import TeacherProgressSignoffModal, { type ReportSignoffRecord, makeSignoffDocId } from './TeacherProgressSignoffModal';
 import {
+  ACADEMIC_DELIVERABLES,
+  academicStatusMeta,
   buildStyledReportElement,
-  CLASSIC_TEMPLATE_META,
-  loadSavedReportTemplate,
-  REPORT_TEMPLATES,
-  ReportTemplatePreviewModal,
-  saveReportTemplate,
   sortAndFormatClasses,
+  type AcademicChecklistData,
+  type AcademicChecklistStatus,
   type ReportTemplateId,
 } from './ReportPdfTemplates';
 
@@ -261,7 +260,15 @@ const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' 
 
 export function buildReportElement(
   r: TeacherReport,
-  o: { lang: string; semesterLabel: string; issued: string; includeComments: boolean; template?: ReportTemplateId }
+  o: {
+    lang: string;
+    semesterLabel: string;
+    issued: string;
+    includeComments: boolean;
+    includeChecklist?: boolean;
+    checklist?: AcademicChecklistData | null;
+    template?: ReportTemplateId;
+  }
 ): HTMLElement {
   const tpl = o.template || 'lavender-exec';
   if (tpl !== 'classic') {
@@ -271,6 +278,8 @@ export function buildReportElement(
       semesterLabel: o.semesterLabel,
       issued: o.issued,
       includeComments: o.includeComments,
+      includeChecklist: o.includeChecklist,
+      checklist: o.checklist,
       lowTeacherN: LOW_TEACHER_N,
       lowStudentN: LOW_STUDENT_N,
       ratingLevel,
@@ -295,7 +304,7 @@ export function buildReportElement(
   const head = mk('div', 'display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #7e22ce;padding-bottom:10px;margin-bottom:14px;', undefined, page);
   const hl = mk('div', '', undefined, head);
   mk('div', 'font-size:13px;font-weight:700;color:#7e22ce;letter-spacing:0.3px;', T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'), hl);
-  mk('div', 'font-size:28px;font-weight:800;line-height:1.2;margin-top:2px;', r.name, hl);
+  mk('div', 'font-size:28px;font-weight:700;line-height:1.2;margin-top:2px;', r.name, hl);
   const hr = mk('div', 'text-align:right;font-size:12px;color:#475569;line-height:1.5;', undefined, head);
   mk('div', 'font-weight:700;', o.semesterLabel, hr);
   mk('div', '', T('วันที่ออกรายงาน ', 'Issued ') + o.issued, hr);
@@ -305,7 +314,7 @@ export function buildReportElement(
   const tile = (title: string, big: string, sub: string, color: string) => {
     const e = mk('div', 'flex:1;border:1px solid #e2e8f0;border-top:4px solid ' + color + ';border-radius:10px;padding:10px 12px;', undefined, tiles);
     mk('div', 'font-size:12px;color:#64748b;font-weight:700;', title, e);
-    mk('div', 'font-size:26px;font-weight:800;line-height:1.25;', big, e);
+    mk('div', 'font-size:26px;font-weight:700;line-height:1.25;', big, e);
     mk('div', 'font-size:12px;color:#334155;', sub, e);
   };
   tile(
@@ -330,7 +339,7 @@ export function buildReportElement(
   // criteria sections
   const section = (title: string, stats: SourceStats, low: boolean) => {
     const sec = mk('div', 'margin-bottom:12px;', undefined, page);
-    mk('div', 'font-size:14px;font-weight:800;margin-bottom:6px;color:#1e293b;', title + star(low), sec);
+    mk('div', 'font-size:14px;font-weight:700;margin-bottom:6px;color:#1e293b;', title + star(low), sec);
     if (!stats.n) {
       mk('div', 'font-size:12px;color:#94a3b8;padding:4px 0;', T('ยังไม่มีข้อมูล', 'No data yet'), sec);
       return;
@@ -340,7 +349,7 @@ export function buildReportElement(
       mk('div', 'width:300px;font-size:12px;line-height:1.3;', cut(critName(c.name, th), 70), row);
       const track = mk('div', 'flex:1;height:10px;background:#f1f5f9;border-radius:5px;overflow:hidden;', undefined, row);
       mk('div', 'height:10px;border-radius:5px;background:' + levelColor(c.avg) + ';width:' + (c.avg === null ? 0 : Math.round((c.avg / 5) * 100)) + '%;', undefined, track);
-      mk('div', 'width:46px;text-align:right;font-size:12px;font-weight:800;', fmt(c.avg) + star(low), row);
+      mk('div', 'width:46px;text-align:right;font-size:12px;font-weight:700;', fmt(c.avg) + star(low), row);
       mk('div', 'width:120px;font-size:11px;color:#475569;', ratingLabel(c.avg, o.lang), row);
     });
   };
@@ -350,7 +359,7 @@ export function buildReportElement(
   // schedule detail
   if (r.schedule && (r.schedule.subjects.length || r.schedule.classes.length)) {
     const sec = mk('div', 'margin-bottom:12px;font-size:12px;line-height:1.5;color:#334155;', undefined, page);
-    mk('div', 'font-size:14px;font-weight:800;color:#1e293b;margin-bottom:2px;', T('วิชาและห้องที่สอน', 'Subjects and classes'), sec);
+    mk('div', 'font-size:14px;font-weight:700;color:#1e293b;margin-bottom:2px;', T('วิชาและห้องที่สอน', 'Subjects and classes'), sec);
     if (r.schedule.subjects.length) mk('div', '', T('วิชา: ', 'Subjects: ') + cut(r.schedule.subjects.join(', '), 160), sec);
     if (r.schedule.classes.length) mk('div', '', T('ชั้นเรียน: ', 'Classes: ') + cut(sortAndFormatClasses(r.schedule.classes, th).join(', '), 220), sec);
   }
@@ -360,7 +369,7 @@ export function buildReportElement(
     const wrap = mk('div', 'display:flex;gap:12px;', undefined, page);
     const col = (title: string, items: CommentItem[]) => {
       const c = mk('div', 'flex:1;min-width:0;', undefined, wrap);
-      mk('div', 'font-size:14px;font-weight:800;color:#1e293b;margin-bottom:4px;', title, c);
+      mk('div', 'font-size:14px;font-weight:700;color:#1e293b;margin-bottom:4px;', title, c);
       if (!items.length) mk('div', 'font-size:12px;color:#94a3b8;', T('ไม่มีความเห็น', 'No comments'), c);
       items.slice(0, 3).forEach((it) => {
         const b = mk('div', 'border-left:3px solid #c4b5fd;background:#faf5ff;padding:5px 8px;margin-bottom:5px;font-size:11.5px;line-height:1.4;', undefined, c);
@@ -413,16 +422,12 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
   const dark = theme === 'dark';
   const [busy, setBusy] = useState<string | null>(null);
   const [includeComments, setIncludeComments] = useState(true);
-  const [reportTemplate, setReportTemplate] = useState<ReportTemplateId>(() => loadSavedReportTemplate());
-  const [showTemplateGallery, setShowTemplateGallery] = useState(false);
+  const [includeChecklist, setIncludeChecklist] = useState(true);
   const [activeProfile, setActiveProfile] = useState<{ key: string; tab: 'progress' | 'signoff' } | null>(null);
   const [signoffs, setSignoffs] = useState<Record<string, ReportSignoffRecord>>({});
+  const [checklists, setChecklists] = useState<Record<string, AcademicChecklistData>>({});
   // language of the PDF itself (independent of the app's language): Thai only or English only
   const [reportLang, setReportLang] = useState<'th' | 'en'>(lang === 'en' ? 'en' : 'th');
-  const handleSelectTemplate = (id: ReportTemplateId) => {
-    setReportTemplate(id);
-    saveReportTemplate(id);
-  };
   // follow the language the user sets in the app
   useEffect(() => {
     setReportLang(lang === 'en' ? 'en' : 'th');
@@ -593,6 +598,49 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
     return () => unsub();
   }, [user?.uid, activeSignoffSemId]);
 
+  useEffect(() => {
+    if (!user?.uid) {
+      setChecklists({});
+      return;
+    }
+    const q = query(
+      collection(db, 'academic_submissions'),
+      where('semesterId', '==', activeSignoffSemId),
+      limit(100)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const map: Record<string, AcademicChecklistData> = {};
+        snap.forEach((d) => {
+          const data = d.data() as Partial<AcademicChecklistData> & { teacherKey?: string };
+          if (data?.teacherKey) {
+            map[data.teacherKey] = {
+              syllabus: (data.syllabus as AcademicChecklistStatus) || 'pending',
+              lessonPlan: (data.lessonPlan as AcademicChecklistStatus) || 'pending',
+              midtermExam: (data.midtermExam as AcademicChecklistStatus) || 'pending',
+              finalExam: (data.finalExam as AcademicChecklistStatus) || 'pending',
+              grades: (data.grades as AcademicChecklistStatus) || 'pending',
+              teachingLog: (data.teachingLog as AcademicChecklistStatus) || 'pending',
+              notes: typeof data.notes === 'string' ? data.notes : '',
+            };
+          }
+        });
+        setChecklists(map);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'academic_submissions');
+      }
+    );
+    return () => unsub();
+  }, [user?.uid, activeSignoffSemId]);
+
+  const getChecklist = (r: TeacherReport): AcademicChecklistData | null => {
+    if (checklists[r.key]) return checklists[r.key];
+    const hitKey = Object.keys(checklists).find((k) => sameTeacher(k, r.key));
+    return hitKey ? checklists[hitKey] : null;
+  };
+
   const getSignoff = (r: TeacherReport) =>
     signoffs[makeSignoffDocId(activeSignoffSemId, r.key)] || signoffs[r.key];
 
@@ -607,7 +655,7 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
     [activeProfile, reports, baseReports]
   );
 
-  const make = async (list: TeacherReport[], filename: string, id: string, templateOverride?: ReportTemplateId) => {
+  const make = async (list: TeacherReport[], filename: string, id: string) => {
     if (busy || list.length === 0) return;
     setBusy(id);
     try {
@@ -622,8 +670,17 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
           translateFailed = true; // fall back to the original comments
         }
       }
-      const chosenTemplate = templateOverride ?? reportTemplate;
-      const roots = source.map((r) => buildReportElement(r, { lang: reportLang, semesterLabel, issued, includeComments, template: chosenTemplate }));
+      const roots = source.map((r) =>
+        buildReportElement(r, {
+          lang: reportLang,
+          semesterLabel,
+          issued,
+          includeComments,
+          includeChecklist,
+          checklist: includeChecklist ? getChecklist(r) : null,
+          template: 'lavender-exec',
+        })
+      );
       const { blob, preview } = await elementsToPdfBlob(roots, { orientation: 'portrait' });
       let previewBlob: Blob | undefined;
       try {
@@ -674,7 +731,16 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
     try {
       const issued = new Date().toISOString().split('T')[0];
       const trend = await loadTrendData();
-      const roots = buildDetailedPages({ lang: reportLang, semesterLabel, issued, reports, parts, trend });
+      const roots = buildDetailedPages({
+        lang: reportLang,
+        semesterLabel,
+        issued,
+        reports,
+        parts,
+        trend,
+        includeChecklist,
+        checklists,
+      });
       const { blob, preview } = await elementsToPdfBlob(roots, { orientation: 'portrait' });
       let previewBlob: Blob | undefined;
       try {
@@ -696,19 +762,139 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
     }
   };
 
+  const makeDoc = async (list: TeacherReport[], filename: string, id: string) => {
+    if (busy || list.length === 0) return;
+    setBusy(id);
+    try {
+      const issued = new Date().toISOString().split('T')[0];
+      let source = list;
+      let translateFailed = false;
+      if (reportLang === 'en' && includeComments) {
+        try {
+          source = await translateReportComments(list);
+        } catch (err) {
+          console.warn('Comment translation failed', err);
+          translateFailed = true;
+        }
+      }
+      const html = buildTeacherReportsDocHtml({
+        list: source,
+        lang: reportLang,
+        semesterLabel,
+        issued,
+        includeComments,
+        includeChecklist,
+        getChecklist,
+      });
+      const blob = new Blob(['\uFEFF' + html], { type: 'application/msword;charset=utf-8' });
+      const previewRows: unknown[][] = [
+        [
+          th ? 'ครูต่างชาติ' : 'Foreign Teacher',
+          th ? 'สังเกตการสอน' : 'Observation',
+          th ? 'ผลจากผู้เรียน' : 'Students',
+          th ? 'คาบ/สัปดาห์' : 'Periods/wk',
+          ...(includeChecklist ? [th ? 'เช็กลิสต์' : 'Checklist'] : []),
+        ],
+        ...source.map((r) => {
+          const chk = includeChecklist ? getChecklist(r) : null;
+          const done = includeChecklist
+            ? ACADEMIC_DELIVERABLES.filter((d) => {
+                const st = chk ? chk[d.key] : 'pending';
+                return st === 'submitted' || st === 'approved';
+              }).length
+            : 0;
+          return [
+            r.name,
+            r.teacher.n ? `${fmt(r.teacher.overall)}/5 (n=${r.teacher.n})` : '-',
+            r.student.n ? `${fmt(r.student.overall)}/5 (n=${r.student.n})` : '-',
+            r.schedule ? r.schedule.periods : '-',
+            ...(includeChecklist ? [`${done}/${ACADEMIC_DELIVERABLES.length}`] : []),
+          ];
+        }),
+      ];
+      requestExport({
+        filename,
+        blob,
+        title: th ? 'ตัวอย่างรายงานก่อนดาวน์โหลด (Docs / Word)' : 'Report preview before download (Docs / Word)',
+        previewRows,
+        note: th
+          ? `ไฟล์ .doc เปิดแก้ไขได้ทั้งใน Microsoft Word และ Google Docs (${list.length} คน)`
+          : `.doc file editable in Microsoft Word & Google Docs (${list.length} teacher(s)).` + (translateFailed ? ' Comments could not be translated.' : ''),
+      });
+    } catch (e) {
+      reportExportError((th ? 'สร้างไฟล์ Docs ไม่สำเร็จ: ' : 'Could not create the Docs file: ') + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const makeDetailedDoc = async () => {
+    if (busy || reports.length === 0) return;
+    setBusy('detail-doc');
+    try {
+      const issued = new Date().toISOString().split('T')[0];
+      const trend = await loadTrendData();
+      const html = buildDetailedDocHtml({
+        lang: reportLang,
+        semesterLabel,
+        issued,
+        reports,
+        parts,
+        trend,
+        includeChecklist,
+        checklists,
+      });
+      const blob = new Blob(['\uFEFF' + html], { type: 'application/msword;charset=utf-8' });
+      const { preview } = buildDetailedCsv({
+        lang: reportLang,
+        semesterLabel,
+        issued,
+        reports,
+        parts,
+        trend,
+        includeChecklist,
+        checklists,
+      });
+      requestExport({
+        filename: 'Detailed_Report_' + semesterLabel.replace(/[^0-9A-Za-z]+/g, '_') + '.doc',
+        blob,
+        title: th ? 'ตัวอย่างรายงานภาพรวมแบบละเอียดก่อนดาวน์โหลด (Docs / Word)' : 'Detailed overview report preview (Docs / Word)',
+        previewRows: preview,
+        note: th
+          ? 'ไฟล์ .doc เปิดแก้ไขใน Microsoft Word หรืออัปโหลดเข้า Google Docs ได้ทันที'
+          : '.doc file editable in Microsoft Word or Google Docs.',
+      });
+    } catch (e) {
+      reportExportError((th ? 'สร้างไฟล์ Docs ไม่สำเร็จ: ' : 'Could not create the Docs file: ') + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const makeDetailedCsv = async () => {
     if (busy || reports.length === 0) return;
     setBusy('detail-csv');
     try {
       const issued = new Date().toISOString().split('T')[0];
       const trend = await loadTrendData();
-      const { csv, preview } = buildDetailedCsv({ lang: reportLang, semesterLabel, issued, reports, parts, trend });
+      const { csv, preview } = buildDetailedCsv({
+        lang: reportLang,
+        semesterLabel,
+        issued,
+        reports,
+        parts,
+        trend,
+        includeChecklist,
+        checklists,
+      });
       requestExport({
         filename: 'Detailed_Data_' + semesterLabel.replace(/[^0-9A-Za-z]+/g, '_') + '.csv',
         blob: new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }),
         title: th ? 'ตัวอย่างข้อมูลรายงานละเอียดก่อนดาวน์โหลด (Excel/CSV)' : 'Detailed data preview before download (Excel/CSV)',
         previewRows: preview,
-        note: th ? 'ไฟล์ CSV เปิดด้วย Excel ได้ มี 5 ส่วนในไฟล์เดียว (คะแนนรายครู, รายเกณฑ์, เปรียบเทียบภาคเรียน, ครูไทยที่ต้องเข้าประเมิน, บันทึกการประเมิน)' : 'CSV opens in Excel. One file with 5 sections (scores, criteria, semester comparison, Thai co-teacher duty, evaluation log).',
+        note: th
+          ? `ไฟล์ CSV เปิดด้วย Excel ได้ มี ${includeChecklist ? 6 : 5} ส่วนในไฟล์เดียว (คะแนนรายครู, รายเกณฑ์, เปรียบเทียบภาคเรียน, ครูไทยที่ต้องเข้าประเมิน, บันทึกการประเมิน${includeChecklist ? ', เช็กลิสต์เอกสารวิชาการ' : ''})`
+          : `CSV opens in Excel. One file with ${includeChecklist ? 6 : 5} sections (scores, criteria, semester comparison, Thai co-teacher duty, evaluation log${includeChecklist ? ', academic checklist' : ''}).`,
       });
     } catch (e) {
       reportExportError((th ? 'สร้างไฟล์ไม่สำเร็จ: ' : 'Could not create the file: ') + (e instanceof Error ? e.message : String(e)));
@@ -735,8 +921,8 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
         {/* Title + main action */}
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
-            <div className={'w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ' + (dark ? 'bg-purple-500/15' : 'bg-purple-50')}>
-              <FileText className="w-5 h-5 text-purple-500" />
+            <div className={'w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ' + (dark ? 'bg-violet-500/15' : 'bg-violet-50')}>
+              <FileText className="w-5 h-5 text-violet-600 dark:text-violet-300" />
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-black">{th ? 'ศูนย์รายงานผลการประเมิน' : 'Report center'}</h2>
@@ -745,50 +931,39 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={!!busy || reports.length === 0}
-            onClick={() => make(reports, 'Foreign_Teacher_Reports_' + semesterLabel.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', 'all')}
-            className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl text-xs font-black bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            {busy === 'all' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'ขอรายงานทุกคน (PDF ไฟล์เดียว)' : 'Request all reports (one PDF)'}
-          </button>
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto shrink-0">
+            <button
+              type="button"
+              disabled={!!busy || reports.length === 0}
+              onClick={() => make(reports, 'Foreign_Teacher_Reports_' + semesterLabel.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', 'all')}
+              className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-black bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {busy === 'all' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'รายงานทุกคน (PDF)' : 'All reports (PDF)'}
+            </button>
+            <button
+              type="button"
+              disabled={!!busy || reports.length === 0}
+              onClick={() => makeDoc(reports, 'Foreign_Teacher_Reports_' + semesterLabel.replace(/[^0-9A-Za-z]+/g, '_') + '.doc', 'all-doc')}
+              className={'flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-black border disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ' + (dark ? 'border-sky-700/70 bg-sky-950/35 text-sky-300 hover:bg-sky-950/60' : 'border-sky-300 bg-sky-50/70 text-sky-700 hover:bg-sky-100/80')}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              {busy === 'all-doc' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'รายงานทุกคน (Docs)' : 'All reports (Docs)'}
+            </button>
+          </div>
         </div>
 
         <FilterCard th={th} dark={dark} card={card} sub={sub} semOptions={semOptions} semSel={semSel || (currentSemesterId || '')} onSem={setSemSel} semLoading={extraState} period={period} onPeriod={setPeriod} cFrom={cFrom} cTo={cTo} onFrom={setCFrom} onTo={setCTo} level={level} onLevel={setLevel} teacher={teacherSel} onTeacher={setTeacherSel} teachers={baseReports.map((r) => ({ key: r.key, name: r.name }))} nT={nT} nS={nS} shown={reports.length} onReset={resetFilters} active={period !== 'all' || level !== 'all' || teacherSel !== 'all'}>
           <div className="flex flex-col gap-1 min-w-0">
-            <span className="text-[10px] font-black uppercase tracking-wider leading-none text-inherit opacity-60">{th ? 'รูปแบบรายงาน PDF' : 'PDF layout style'}</span>
-            <button
-              type="button"
-              onClick={() => setShowTemplateGallery(true)}
-              className={'flex items-center justify-between gap-2 h-9 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ' + (dark ? 'border-slate-700 bg-slate-900 text-slate-200 hover:border-purple-500' : 'border-purple-100 bg-white text-slate-700 hover:border-purple-300')}
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
-                  {([...REPORT_TEMPLATES, CLASSIC_TEMPLATE_META].find((t) => t.id === reportTemplate) || REPORT_TEMPLATES[0]).swatches.map((hex) => (
-                    <span key={hex} className="w-2.5 h-2.5 rounded-full border border-black/10" style={{ backgroundColor: hex }} />
-                  ))}
-                </span>
-                <span className="truncate">
-                  {th
-                    ? ([...REPORT_TEMPLATES, CLASSIC_TEMPLATE_META].find((t) => t.id === reportTemplate) || REPORT_TEMPLATES[0]).nameTh
-                    : ([...REPORT_TEMPLATES, CLASSIC_TEMPLATE_META].find((t) => t.id === reportTemplate) || REPORT_TEMPLATES[0]).nameEn}
-                </span>
-              </span>
-              <span className={'text-[10px] font-black shrink-0 ' + (dark ? 'text-purple-300' : 'text-purple-600')}>{th ? 'เปลี่ยน' : 'Change'}</span>
-            </button>
-          </div>
-          <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[10px] font-black uppercase tracking-wider leading-none text-inherit opacity-60">{th ? 'ภาษารายงาน' : 'Report language'}</span>
-            <div className={'flex w-full items-center p-1 rounded-xl gap-0.5 h-9 ' + (dark ? 'bg-slate-800' : 'bg-purple-50')} role="group" aria-label={th ? 'ภาษาของรายงาน' : 'Report language'}>
+            <div className={'flex w-full items-center p-1 rounded-xl gap-0.5 h-9 ' + (dark ? 'bg-slate-800' : 'bg-violet-50')} role="group" aria-label={th ? 'ภาษาของรายงาน' : 'Report language'}>
               {(['th', 'en'] as const).map((l) => (
                 <button
                   key={l}
                   type="button"
                   onClick={() => setReportLang(l)}
                   aria-pressed={reportLang === l}
-                  className={'flex-1 h-7 rounded-lg text-[11px] font-black transition-colors ' + (reportLang === l ? 'bg-purple-600 text-white shadow-sm' : dark ? 'text-slate-300 hover:bg-slate-700' : 'text-purple-700 hover:bg-white/70')}
+                  className={'flex-1 h-7 rounded-lg text-[11px] font-black transition-colors cursor-pointer ' + (reportLang === l ? 'bg-violet-600 text-white shadow-sm' : dark ? 'text-slate-300 hover:bg-slate-700' : 'text-violet-700 hover:bg-white/70')}
                 >
                   {l === 'th' ? (th ? 'ภาษาไทย' : 'Thai') : th ? 'ภาษาอังกฤษ' : 'English'}
                 </button>
@@ -797,9 +972,16 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
           </div>
           <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[10px] font-black uppercase tracking-wider leading-none text-inherit opacity-60">{th ? 'เนื้อหาในรายงาน' : 'Report content'}</span>
-            <label className={'flex items-center gap-2.5 h-9 px-3 rounded-xl border text-xs font-bold cursor-pointer select-none ' + (dark ? 'border-slate-700 bg-slate-900 text-slate-200' : 'border-purple-100 bg-white text-slate-700')}>
-              <input type="checkbox" className="w-4 h-4 accent-purple-600" checked={includeComments} onChange={(e) => setIncludeComments(e.target.checked)} />
-              {th ? 'รวมความเห็นของผู้ประเมิน' : 'Include evaluator comments'}
+            <label className={'flex items-center gap-2.5 h-9 px-3 rounded-xl border text-xs font-bold cursor-pointer select-none ' + (dark ? 'border-slate-700 bg-slate-900 text-slate-200' : 'border-violet-200/80 bg-white text-slate-700')}>
+              <input type="checkbox" className="w-4 h-4 accent-violet-600 shrink-0" checked={includeComments} onChange={(e) => setIncludeComments(e.target.checked)} />
+              <span className="truncate">{th ? 'รวมความเห็นของผู้ประเมิน' : 'Include evaluator comments'}</span>
+            </label>
+          </div>
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="text-[10px] font-black uppercase tracking-wider leading-none text-inherit opacity-60">{th ? 'เช็กลิสต์เอกสารวิชาการ' : 'Academic checklist'}</span>
+            <label className={'flex items-center gap-2.5 h-9 px-3 rounded-xl border text-xs font-bold cursor-pointer select-none ' + (dark ? 'border-slate-700 bg-slate-900 text-slate-200' : 'border-violet-200/80 bg-white text-slate-700')}>
+              <input type="checkbox" className="w-4 h-4 accent-violet-600 shrink-0" checked={includeChecklist} onChange={(e) => setIncludeChecklist(e.target.checked)} />
+              <span className="truncate">{th ? 'รวมข้อมูล Academic Checklist' : 'Include Academic Checklist'}</span>
             </label>
           </div>
         </FilterCard>
@@ -807,7 +989,7 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 items-stretch">
-      <ParticipationCard parts={parts} th={th} dark={dark} card={card} sub={sub} busy={busy} disabled={reports.length === 0} onPdf={makeDetailedPdf} onCsv={makeDetailedCsv} />
+      <ParticipationCard parts={parts} th={th} dark={dark} card={card} sub={sub} busy={busy} disabled={reports.length === 0} onPdf={makeDetailedPdf} onDoc={makeDetailedDoc} onCsv={makeDetailedCsv} />
 
       {reports.length > 0 && <CoverageCard reports={reports} th={th} dark={dark} card={card} sub={sub} lang={lang} />}
       </div>
@@ -833,8 +1015,8 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
           <p className={'p-6 text-xs font-semibold ' + sub}>{th ? 'ยังไม่มีข้อมูลครูต่างชาติของภาคเรียนนี้' : 'No foreign teacher data for this semester yet.'}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs table-fixed min-w-[820px]">
-              <colgroup><col className="w-[21%]" /><col className="w-[18%]" /><col className="w-[18%]" /><col className="w-[13%]" /><col className="w-[15%]" /><col className="w-[15%]" /></colgroup>
+            <table className="w-full text-xs table-fixed min-w-[880px]">
+              <colgroup><col className="w-[21%]" /><col className="w-[17%]" /><col className="w-[17%]" /><col className="w-[11%]" /><col className="w-[14%]" /><col className="w-[20%]" /></colgroup>
               <thead>
                 <tr className={dark ? 'bg-slate-800 text-slate-300' : 'bg-purple-50 text-purple-900'}>
                   <th className="text-left font-black pl-5 pr-3 py-2.5">{th ? 'ครูต่างชาติ' : 'Foreign teacher'}</th>
@@ -899,9 +1081,18 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
                             type="button"
                             disabled={!!busy}
                             onClick={() => make([r], 'Report_' + r.name.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', r.key)}
-                            className={'px-2.5 py-1.5 rounded-xl text-[11px] font-black border disabled:opacity-50 whitespace-nowrap cursor-pointer ' + (dark ? 'border-purple-700/60 text-purple-300 hover:bg-purple-950/40' : 'border-purple-300 text-purple-700 hover:bg-purple-50')}
+                            className={'px-2.5 py-1.5 rounded-xl text-[11px] font-black border disabled:opacity-50 whitespace-nowrap cursor-pointer ' + (dark ? 'border-violet-700/60 text-violet-300 hover:bg-violet-950/40' : 'border-violet-300 text-violet-700 hover:bg-violet-50')}
                           >
-                            {busy === r.key ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'PDF' : 'PDF'}
+                            {busy === r.key ? (th ? 'กำลังสร้าง...' : 'Creating...') : 'PDF'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            onClick={() => makeDoc([r], 'Report_' + r.name.replace(/[^0-9A-Za-z]+/g, '_') + '.doc', `doc:${r.key}`)}
+                            className={'px-2.5 py-1.5 rounded-xl text-[11px] font-black border disabled:opacity-50 whitespace-nowrap cursor-pointer ' + (dark ? 'border-sky-700/60 text-sky-300 hover:bg-sky-950/40' : 'border-sky-300 text-sky-700 hover:bg-sky-50')}
+                            title={th ? 'ดาวน์โหลดไฟล์ Word / Google Docs (.doc)' : 'Download editable Word / Google Docs (.doc)'}
+                          >
+                            {busy === `doc:${r.key}` ? (th ? 'กำลังสร้าง...' : 'Creating...') : 'Docs'}
                           </button>
                         </div>
                       </td>
@@ -930,28 +1121,6 @@ function ReportPanelInner({ teacherData, studentData, scheduleData, lang, theme,
           busy={busy}
           onRequestPdf={() => make([selectedProfileReport], 'Report_' + selectedProfileReport.name.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', selectedProfileReport.key)}
           onClose={() => setActiveProfile(null)}
-        />
-      )}
-
-      {showTemplateGallery && (
-        <ReportTemplatePreviewModal
-          selectedTemplate={reportTemplate}
-          onSelectTemplate={handleSelectTemplate}
-          reports={reports}
-          reportLang={reportLang}
-          onChangeReportLang={setReportLang}
-          includeComments={includeComments}
-          semesterLabel={semesterLabel}
-          buildPageElement={(r, tpl, l, issued) =>
-            buildReportElement(r, { lang: l, semesterLabel, issued, includeComments, template: tpl })
-          }
-          onExportSample={(r, tpl) => {
-            setShowTemplateGallery(false);
-            make([r], 'Report_' + r.name.replace(/[^0-9A-Za-z]+/g, '_') + '.pdf', r.key, tpl);
-          }}
-          lang={lang}
-          dark={dark}
-          onClose={() => setShowTemplateGallery(false)}
         />
       )}
     </div>
@@ -1252,153 +1421,908 @@ function TrendCard({ semesters, accessToken, lang, dark, card, sub, normalizeDat
 /* ---------------- Detailed overall report (PDF + CSV) ---------------- */
 type TrendData = { sems: Semester[]; rows: TrendRow[] } | null;
 
-function buildDetailedPages(o: { lang: string; semesterLabel: string; issued: string; reports: TeacherReport[]; parts: ThaiPart[]; trend: TrendData }): HTMLElement[] {
+function buildDetailedPages(o: {
+  lang: string;
+  semesterLabel: string;
+  issued: string;
+  reports: TeacherReport[];
+  parts: ThaiPart[];
+  trend: TrendData;
+  includeChecklist?: boolean;
+  checklists?: Record<string, AcademicChecklistData>;
+}): HTMLElement[] {
   const th = o.lang === 'th';
   const T = (a: string, b: string) => (th ? a : b);
   const pages: HTMLElement[] = [];
+  const footerRightEls: HTMLElement[] = [];
+
+  const FONT = '"Sarabun","Noto Sans Thai",sans-serif';
   const PAGE =
-    'width:794px;height:1123px;box-sizing:border-box;padding:40px 44px 56px;background:#ffffff;color:#0f172a;position:relative;overflow:hidden;font-family:"Sarabun","Noto Sans Thai","Quicksand",system-ui,sans-serif;';
-  const newPage = (title: string) => {
+    `width:794px;height:1123px;box-sizing:border-box;padding:26px 34px 52px;background:#FFFFFF;color:#2D2545;position:relative;overflow:hidden;font-family:${FONT};`;
+
+  const TONES = {
+    lavender: { bg: '#F4F0FF', border: '#E3D9FA', label: '#6B46C1', value: '#281F44' },
+    mint: { bg: '#E6F8F1', border: '#CBEFE1', label: '#1E6E54', value: '#154F3C' },
+    amber: { bg: '#FEF8E2', border: '#F6E3A6', label: '#9A6312', value: '#6B4208' },
+    rose: { bg: '#FCEEF3', border: '#F5D2DF', label: '#A63D62', value: '#7D2847' },
+    sky: { bg: '#E8F4FE', border: '#CFE6FA', label: '#255E9E', value: '#1A4578' },
+    slate: { bg: '#F5F6FA', border: '#E2E6F0', label: '#525E75', value: '#2D3648' },
+  } as const;
+  type ToneKey = keyof typeof TONES;
+
+  const scoreColor = (avg: number | null) => {
+    if (avg === null) return '#64748B';
+    if (avg >= 4.5) return '#1E6E54';
+    if (avg >= 3.5) return '#255E9E';
+    if (avg >= 2.5) return '#9A6312';
+    return '#A63D62';
+  };
+
+  const newPage = (title: string, footerNote?: string) => {
     const page = mk('div', PAGE);
-    const head = mk('div', 'display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #7e22ce;padding-bottom:10px;margin-bottom:14px;', undefined, page);
-    const hl = mk('div', '', undefined, head);
-    mk('div', 'font-size:13px;font-weight:700;color:#7e22ce;', T('รายงานภาพรวมแบบละเอียด', 'Detailed overview report'), hl);
-    mk('div', 'font-size:24px;font-weight:800;line-height:1.2;margin-top:2px;', title, hl);
-    const hr = mk('div', 'text-align:right;font-size:12px;color:#475569;line-height:1.5;', undefined, head);
-    mk('div', 'font-weight:700;', o.semesterLabel, hr);
-    mk('div', '', T('วันที่ออกรายงาน ', 'Issued ') + o.issued, hr);
-    mk('div', 'position:absolute;left:44px;right:44px;bottom:24px;text-align:right;font-size:11px;color:#94a3b8;', 'WorkLoop · ' + o.semesterLabel + ' · ' + o.issued, page);
+
+    // Soft Lilac Executive Header Band
+    const head = mk(
+      'div',
+      'display:flex;justify-content:space-between;align-items:center;gap:14px;background:#F4F0FF;border:1px solid #E7DFFA;border-radius:18px;padding:13px 20px 15px;margin-bottom:14px;box-sizing:border-box;',
+      undefined,
+      page
+    );
+    const hl = mk('div', 'min-width:0;flex:1;', undefined, head);
+    mk('div', 'font-size:11px;font-weight:700;color:#7C5CCF;line-height:1.38;', T('รายงานภาพรวมแบบละเอียด', 'Detailed Overview Report'), hl);
+    mk('div', 'font-size:21px;font-weight:700;line-height:1.3;color:#281F44;margin-top:2px;', title, hl);
+    const hr = mk('div', 'text-align:right;font-size:10.5px;color:#5B527A;line-height:1.5;flex-shrink:0;', undefined, head);
+    mk('div', 'font-size:11.5px;font-weight:700;color:#4C3B80;', o.semesterLabel, hr);
+    mk('div', 'font-weight:600;', T('วันที่ออกรายงาน ', 'Issued ') + o.issued, hr);
+
+    // Soft Pastel Footer
+    const foot = mk(
+      'div',
+      'position:absolute;left:34px;right:34px;bottom:16px;padding-top:8px;border-top:1px solid #EAE4F6;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:9px;line-height:1.4;color:#6B6385;',
+      undefined,
+      page
+    );
+    mk(
+      'div',
+      'max-width:65%;',
+      footerNote ||
+        T(
+          `* ข้อมูลยังน้อย (ครู < ${LOW_TEACHER_N} ครั้ง, ผู้เรียน < ${LOW_STUDENT_N} คน)`,
+          `* Limited data (teacher < ${LOW_TEACHER_N} obs., students < ${LOW_STUDENT_N} resp.)`
+        ),
+      foot
+    );
+    const fr = mk('div', 'text-align:right;font-weight:600;white-space:nowrap;', '', foot);
+    footerRightEls.push(fr);
     pages.push(page);
     return page;
   };
-  const tile = (parent: HTMLElement, title: string, big: string, color: string) => {
-    const e = mk('div', 'flex:1;border:1px solid #e2e8f0;border-top:4px solid ' + color + ';border-radius:10px;padding:8px 12px;', undefined, parent);
-    mk('div', 'font-size:11px;color:#64748b;font-weight:700;', title, e);
-    mk('div', 'font-size:22px;font-weight:800;line-height:1.25;', big, e);
+
+  const tile = (parent: HTMLElement, title: string, big: string, tone: ToneKey, subText?: string) => {
+    const c = TONES[tone];
+    const e = mk(
+      'div',
+      `flex:1;background:${c.bg};border:1px solid ${c.border};border-radius:14px;padding:10px 14px 12px;box-sizing:border-box;`,
+      undefined,
+      parent
+    );
+    mk('div', `font-size:10.5px;font-weight:700;color:${c.label};line-height:1.38;`, title, e);
+    mk('div', `font-size:21px;font-weight:700;line-height:1.25;color:${c.value};margin-top:3px;font-variant-numeric:tabular-nums;`, big, e);
+    if (subText) mk('div', 'font-size:9.5px;font-weight:600;color:#5B527A;margin-top:2px;line-height:1.35;', subText, e);
   };
-  const table = (parent: HTMLElement, heads: string[], widths: string[], rows: string[][]) => {
-    const t = mk('table', 'width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed;margin-bottom:12px;', undefined, parent);
-    const hr = mk('tr', 'background:#f3e8ff;', undefined, mk('thead', '', undefined, t));
-    heads.forEach((h, i) => mk('th', 'text-align:left;padding:6px 6px;font-weight:800;color:#581c87;width:' + widths[i] + ';', h, hr));
-    const tb = mk('tbody', '', undefined, t);
-    rows.forEach((r) => {
-      const tr = mk('tr', 'border-bottom:1px solid #e2e8f0;vertical-align:top;', undefined, tb);
-      r.forEach((c) => {
-        const td = mk('td', 'padding:5px 6px;line-height:1.35;', undefined, tr);
-        String(c).split('\n').forEach((ln) => mk('div', '', ln, td));
-      });
+
+  type FlexCol = { label: string; width: string; align?: 'left' | 'center' | 'right' };
+  const makeSectionCard = (
+    parent: HTMLElement,
+    opts: {
+      title: string;
+      subtitle?: string;
+      headBg: string;
+      headColor: string;
+      borderColor: string;
+      colBg?: string;
+      mb?: number;
+      cols: FlexCol[];
+      rowCount: number;
+      renderRow: (rowIdx: number, cells: HTMLElement[]) => void;
+      minRowHeight?: number;
+    }
+  ) => {
+    const card = mk(
+      'div',
+      `border:1px solid ${opts.borderColor};border-radius:14px;overflow:hidden;background:#FFFFFF;margin-bottom:${opts.mb ?? 14}px;box-sizing:border-box;`,
+      undefined,
+      parent
+    );
+    const bar = mk(
+      'div',
+      `display:flex;justify-content:space-between;align-items:center;gap:10px;background:${opts.headBg};color:${opts.headColor};padding:6px 14px 9px;border-bottom:1px solid ${opts.borderColor};box-sizing:border-box;`,
+      undefined,
+      card
+    );
+    mk('div', 'font-size:12px;font-weight:700;line-height:1.4;', opts.title, bar);
+    if (opts.subtitle) {
+      mk('div', 'font-size:9.5px;font-weight:600;opacity:0.88;line-height:1.4;white-space:nowrap;', opts.subtitle, bar);
+    }
+
+    // Column Header Row (Flexbox optically centered for html2canvas)
+    const headerRow = mk(
+      'div',
+      `display:flex;align-items:stretch;background:${opts.colBg || '#FAF8FF'};border-bottom:1px solid ${opts.borderColor};min-height:30px;box-sizing:border-box;`,
+      undefined,
+      card
+    );
+    opts.cols.forEach((col, ci) => {
+      const jc = col.align === 'center' ? 'center' : col.align === 'right' ? 'flex-end' : 'flex-start';
+      const ta = col.align || 'left';
+      mk(
+        'div',
+        `width:${col.width};flex-shrink:0;padding:5px 10px 8px;display:flex;align-items:center;justify-content:${jc};text-align:${ta};font-size:10px;font-weight:700;color:#5B527A;line-height:1.35;box-sizing:border-box;${ci > 0 ? `border-left:1px solid ${opts.borderColor};` : ''}`,
+        col.label,
+        headerRow
+      );
     });
-    return t;
+
+    // Body Rows
+    for (let ri = 0; ri < opts.rowCount; ri++) {
+      const rowBg = ri % 2 === 1 ? '#FCFAFF' : '#FFFFFF';
+      const rowBorder = ri === opts.rowCount - 1 ? 'none' : '1px solid #EFEAF9';
+      const rowEl = mk(
+        'div',
+        `display:flex;align-items:stretch;background:${rowBg};border-bottom:${rowBorder};min-height:${opts.minRowHeight ?? 34}px;box-sizing:border-box;`,
+        undefined,
+        card
+      );
+      const cellEls = opts.cols.map((col, ci) => {
+        const jc = col.align === 'center' ? 'center' : col.align === 'right' ? 'flex-end' : 'flex-start';
+        const ta = col.align || 'left';
+        return mk(
+          'div',
+          `width:${col.width};flex-shrink:0;padding:6px 10px 8px;display:flex;align-items:center;justify-content:${jc};text-align:${ta};font-size:10.5px;line-height:1.4;color:#2D2545;box-sizing:border-box;${ci > 0 ? 'border-left:1px solid #F2EEF9;' : ''}`,
+          undefined,
+          rowEl
+        );
+      });
+      opts.renderRow(ri, cellEls);
+    }
+    return card;
   };
-  const h2 = (parent: HTMLElement, text: string) => mk('div', 'font-size:14px;font-weight:800;margin:6px 0;color:#1e293b;', text, parent);
-  const cellAvg = (avg: number | null, n: number, low: number) => (n && avg !== null ? fmt(avg) + (n < low ? ' *' : '') + ' (n=' + n + ')' : '-');
+
+  // Clean aligned score text (no circles/pills around numbers)
+  const renderScoreCell = (cell: HTMLElement, avg: number | null, n: number, lowN: number) => {
+    if (!n || avg === null) {
+      mk('span', 'color:#94A3B8;font-weight:600;', '—', cell);
+      return;
+    }
+    const col = scoreColor(avg);
+    const wrap = mk(
+      'div',
+      'display:flex;align-items:baseline;justify-content:center;gap:5px;width:100%;font-variant-numeric:tabular-nums;',
+      undefined,
+      cell
+    );
+    mk('span', `display:inline-block;min-width:34px;text-align:right;font-size:11px;font-weight:700;color:${col};line-height:1.35;`, fmt(avg) + (n < lowN ? '*' : ''), wrap);
+    mk('span', 'display:inline-block;min-width:44px;text-align:left;font-size:9.5px;font-weight:500;color:#64748B;line-height:1.35;', `(n=${n})`, wrap);
+  };
 
   const rs = o.reports;
-  // ---- page 1: overview + scores + comparison
-  let p = newPage(T('ภาพรวมผลการประเมิน', 'Evaluation overview'));
-  const none = rs.filter((r) => r.teacher.n === 0).length;
-  const lowN = rs.filter((r) => r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N).length;
-  const tiles = mk('div', 'display:flex;gap:10px;margin-bottom:14px;', undefined, p);
-  tile(tiles, T('ครูต่างชาติ', 'Foreign teachers'), String(rs.length), '#6366f1');
-  tile(tiles, T('ข้อมูลเพียงพอ', 'Enough data'), String(rs.length - none - lowN), '#10b981');
-  tile(tiles, T('ข้อมูลยังน้อย', 'Limited data'), String(lowN), '#f59e0b');
-  tile(tiles, T('ยังไม่เคยถูกสังเกต', 'Never observed'), String(none), '#e11d48');
-  h2(p, T('คะแนนเฉลี่ยรายครู (เต็ม 5)', 'Average score per teacher (out of 5)'));
-  table(
-    p,
-    [T('ครูต่างชาติ', 'Foreign teacher'), T('สังเกตการสอน', 'Observation'), T('ผู้เรียน', 'Students'), T('คาบ/สัปดาห์', 'Periods/wk')],
-    ['34%', '26%', '26%', '14%'],
-    rs.map((r) => [r.name, cellAvg(r.teacher.overall, r.teacher.n, LOW_TEACHER_N), cellAvg(r.student.overall, r.student.n, LOW_STUDENT_N), r.schedule ? String(r.schedule.periods) : '-'])
-  );
-  if (o.trend && o.trend.sems.length >= 2) {
-    const { sems, rows } = o.trend;
-    h2(p, T('เปรียบเทียบข้ามภาคเรียน (สังเกตการสอน / ผู้เรียน)', 'Semester comparison (observation / students)'));
-    table(
-      p,
-      [T('ครูต่างชาติ', 'Foreign teacher'), ...sems.map((s) => (th ? 'ภาค ' : 'Term ') + s.term + '/' + s.year), T('เปลี่ยนแปลง (สังเกต)', 'Change (obs.)')],
-      ['28%', ...sems.map(() => String(Math.floor(52 / sems.length)) + '%'), '20%'],
-      rows.map((r) => {
-        const obs = sems.map((s) => r.vals[s.id]).map((v) => (v && v.t !== null ? v.t : null));
-        const have = obs.filter((x) => x !== null) as number[];
-        const d = have.length >= 2 ? have[have.length - 1] - have[0] : null;
-        return [
-          r.name,
-          ...sems.map((s) => {
-            const v = r.vals[s.id];
-            return v ? 'O ' + cellAvg(v.t, v.tn, LOW_TEACHER_N) + '\nS ' + cellAvg(v.s, v.sn, LOW_STUDENT_N) : '-';
-          }),
-          d === null ? '-' : (Math.abs(d) < 0.05 ? '= 0.00' : d > 0 ? '+' + d.toFixed(2) : d.toFixed(2)),
-        ];
-      })
-    );
-    mk('div', 'font-size:10px;color:#64748b;', T('O = สังเกตการสอน, S = ผู้เรียน, * = ข้อมูลยังน้อย', 'O = observation, S = students, * = limited data'), p);
-  }
-
-  // ---- criteria pages (teachers in chunks of 6)
   const chunk = <X,>(a: X[], n: number) => {
     const c: X[][] = [];
     for (let i = 0; i < a.length; i += n) c.push(a.slice(i, i + n));
     return c;
   };
+
+  // ==================== PAGE 1: EVALUATION OVERVIEW ====================
+  let p = newPage(T('ภาพรวมผลการประเมิน', 'Evaluation Overview'));
+  const none = rs.filter((r) => r.teacher.n === 0).length;
+  const lowN = rs.filter((r) => r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N).length;
+  const tiles = mk('div', 'display:flex;gap:10px;margin-bottom:14px;', undefined, p);
+  tile(tiles, T('ครูต่างชาติ', 'Foreign Teachers'), String(rs.length), 'lavender');
+  tile(tiles, T('ข้อมูลเพียงพอ', 'Enough Data'), String(rs.length - none - lowN), 'mint');
+  tile(tiles, T('ข้อมูลยังน้อย', 'Limited Data'), String(lowN), 'amber');
+  tile(tiles, T('ยังไม่เคยถูกสังเกต', 'Never Observed'), String(none), 'rose');
+
+  // Shared 4-column grid widths (38% / 22% / 22% / 18%) so Table 1 and Table 2 align straight down the page
+  makeSectionCard(p, {
+    title: T('คะแนนเฉลี่ยรายครู', 'Average Score per Teacher'),
+    subtitle: T('คะแนนเต็ม 5 · * ข้อมูลยังน้อย', 'Out of 5 · * Limited data'),
+    headBg: '#F2ECFE',
+    headColor: '#4C3B80',
+    borderColor: '#E5DBFA',
+    cols: [
+      { label: T('ครูต่างชาติ', 'Foreign Teacher'), width: '38%', align: 'left' },
+      { label: T('สังเกตการสอน', 'Observation'), width: '22%', align: 'center' },
+      { label: T('ผลจากผู้เรียน', 'Students'), width: '22%', align: 'center' },
+      { label: T('คาบ/สัปดาห์', 'Periods/wk'), width: '18%', align: 'center' },
+    ],
+    rowCount: rs.length,
+    minRowHeight: 34,
+    renderRow: (ri, cells) => {
+      const r = rs[ri];
+      mk('div', 'font-weight:700;color:#281F44;word-break:break-word;line-height:1.38;', r.name, cells[0]);
+      renderScoreCell(cells[1], r.teacher.overall, r.teacher.n, LOW_TEACHER_N);
+      renderScoreCell(cells[2], r.student.overall, r.student.n, LOW_STUDENT_N);
+      if (r.schedule) {
+        mk('span', 'font-size:11px;font-weight:700;color:#5638A8;font-variant-numeric:tabular-nums;line-height:1.35;', String(r.schedule.periods), cells[3]);
+      } else {
+        mk('span', 'color:#94A3B8;font-weight:600;', '—', cells[3]);
+      }
+    },
+  });
+
+  if (o.trend && o.trend.sems.length >= 2) {
+    const { sems, rows } = o.trend;
+    const isTwoTerms = sems.length === 2;
+    const teacherW = isTwoTerms ? 38 : 30;
+    const semW = isTwoTerms ? 22 : Math.floor(54 / sems.length);
+    const changeW = isTwoTerms ? 18 : 100 - teacherW - semW * sems.length;
+    makeSectionCard(p, {
+      title: T('เปรียบเทียบข้ามภาคเรียน', 'Semester Comparison'),
+      subtitle: T('O = สังเกตการสอน · S = ผู้เรียน', 'O = Observation · S = Students'),
+      headBg: '#E8F4FE',
+      headColor: '#255E9E',
+      borderColor: '#D6E8FA',
+      colBg: '#F4F9FE',
+      mb: 0,
+      cols: [
+        { label: T('ครูต่างชาติ', 'Foreign Teacher'), width: `${teacherW}%`, align: 'left' },
+        ...sems.map((s) => ({ label: (th ? 'ภาค ' : 'Term ') + s.term + '/' + s.year, width: `${semW}%`, align: 'center' as const })),
+        { label: T('เปลี่ยนแปลง', 'Change (obs.)'), width: `${changeW}%`, align: 'center' },
+      ],
+      rowCount: rows.length,
+      minRowHeight: 46,
+      renderRow: (ri, cells) => {
+        const r = rows[ri];
+        mk('div', 'font-weight:700;color:#281F44;word-break:break-word;line-height:1.38;', r.name, cells[0]);
+        sems.forEach((s, si) => {
+          const v = r.vals[s.id];
+          const cell = cells[1 + si];
+          if (!v || (v.t === null && v.s === null)) {
+            mk('span', 'color:#94A3B8;font-weight:600;', '—', cell);
+            return;
+          }
+          // Fixed-width centered block so O/S, scores, and (n=...) align vertically across all rows
+          const stack = mk('div', 'display:flex;flex-direction:column;gap:3px;width:116px;margin:0 auto;', undefined, cell);
+          const line = (tag: string, tagCol: string, avg: number | null, n: number, low: number) => {
+            const ln = mk(
+              'div',
+              'display:flex;align-items:baseline;font-size:10px;line-height:1.35;font-variant-numeric:tabular-nums;',
+              undefined,
+              stack
+            );
+            mk('span', `width:15px;flex-shrink:0;text-align:left;font-weight:700;color:${tagCol};`, tag, ln);
+            mk(
+              'span',
+              'width:36px;flex-shrink:0;text-align:right;font-weight:700;color:#281F44;',
+              n && avg !== null ? fmt(avg) + (n < low ? '*' : '') : '—',
+              ln
+            );
+            mk(
+              'span',
+              'flex:1;padding-left:6px;text-align:left;font-size:9.5px;color:#64748B;font-weight:500;',
+              n && avg !== null ? `(n=${n})` : '',
+              ln
+            );
+          };
+          line('O', '#255E9E', v.t, v.tn, LOW_TEACHER_N);
+          line('S', '#1E6E54', v.s, v.sn, LOW_STUDENT_N);
+        });
+
+        const obs = sems.map((s) => r.vals[s.id]).map((v) => (v && v.t !== null ? v.t : null));
+        const have = obs.filter((x) => x !== null) as number[];
+        const d = have.length >= 2 ? have[have.length - 1] - have[0] : null;
+        const deltaCell = cells[cells.length - 1];
+        if (d === null) {
+          mk('span', 'color:#94A3B8;font-weight:600;', '—', deltaCell);
+        } else if (Math.abs(d) < 0.05) {
+          mk('span', 'font-size:10.5px;font-weight:700;color:#64748B;font-variant-numeric:tabular-nums;', '0.00', deltaCell);
+        } else if (d > 0) {
+          mk('span', 'font-size:11px;font-weight:700;color:#1E6E54;font-variant-numeric:tabular-nums;', `+${d.toFixed(2)}`, deltaCell);
+        } else {
+          mk('span', 'font-size:11px;font-weight:700;color:#A63D62;font-variant-numeric:tabular-nums;', d.toFixed(2), deltaCell);
+        }
+      },
+    });
+  }
+
+  // ==================== CRITERIA PAGES ====================
   chunk(rs, 6).forEach((grp, gi) => {
-    p = newPage(T('คะแนนรายเกณฑ์', 'Score by criterion') + (gi > 0 ? ' (' + (gi + 1) + ')' : ''));
+    p = newPage(T('คะแนนรายเกณฑ์', 'Score by Criterion') + (gi > 0 ? ` (${gi + 1})` : ''));
     (['teacher', 'student'] as const).forEach((src) => {
       const names: string[] = [];
       grp.forEach((r) => r[src].criteria.forEach((c) => !names.includes(c.name) && names.push(c.name)));
       if (!names.length) return;
-      h2(p, src === 'teacher' ? T('การสังเกตการสอน', 'Teaching observation') : T('ผลจากผู้เรียน', 'Student feedback'));
-      const w = Math.floor(52 / grp.length);
-      table(
-        p,
-        [T('เกณฑ์', 'Criterion'), ...grp.map((r) => cut(r.name.replace(/^(Mr|Ms|Mrs|Miss)\.?\s+/i, ''), 18))],
-        ['48%', ...grp.map(() => w + '%')],
-        names.map((nm) => [
-          cut(critName(nm, th), 60),
-          ...grp.map((r) => {
+      const w = Math.floor(54 / grp.length);
+      const critW = 100 - w * grp.length;
+      const isTeacher = src === 'teacher';
+      makeSectionCard(p, {
+        title: isTeacher ? T('การสังเกตการสอน (รายด้าน)', 'Teaching Observation by Criterion') : T('ผลจากผู้เรียน (รายด้าน)', 'Student Feedback by Criterion'),
+        subtitle: T('คะแนนเฉลี่ยเต็ม 5', 'Avg out of 5'),
+        headBg: isTeacher ? '#E8F4FE' : '#E6F8F1',
+        headColor: isTeacher ? '#255E9E' : '#1E6E54',
+        borderColor: isTeacher ? '#D6E8FA' : '#CFECE0',
+        colBg: isTeacher ? '#F4F9FE' : '#F3FBF7',
+        mb: isTeacher ? 12 : 0,
+        minRowHeight: 28,
+        cols: [
+          { label: T('เกณฑ์การประเมิน', 'Criterion'), width: `${critW}%`, align: 'left' },
+          ...grp.map((r) => ({
+            label: cut(r.name.replace(/^(Mr|Ms|Mrs|Miss)\.?\s+/i, ''), 16),
+            width: `${w}%`,
+            align: 'center' as const,
+          })),
+        ],
+        rowCount: names.length,
+        renderRow: (ri, cells) => {
+          const nm = names[ri];
+          mk('div', 'font-size:10px;font-weight:600;color:#334155;line-height:1.35;', cut(critName(nm, th), 58), cells[0]);
+          grp.forEach((r, idx) => {
             const c = r[src].criteria.find((x) => x.name === nm);
-            return c && c.avg !== null ? fmt(c.avg) : '-';
-          }),
-        ])
-      );
+            const avg = c && c.avg !== null ? c.avg : null;
+            if (avg === null) {
+              mk('span', 'color:#94A3B8;font-weight:600;font-size:10px;', '—', cells[1 + idx]);
+            } else {
+              mk('span', `font-size:10.5px;font-weight:700;color:${scoreColor(avg)};font-variant-numeric:tabular-nums;`, fmt(avg), cells[1 + idx]);
+            }
+          });
+        },
+      });
     });
   });
 
-  // ---- Thai evaluator participation pages
+  // ==================== THAI CO-TEACHER PARTICIPATION PAGES ====================
   const withDuty = o.parts.filter((x) => x.assigned.length > 0);
   const missing = withDuty.filter((x) => x.evals.length === 0);
   const ordered = [...o.parts].sort((a, b) => (a.evals.length === 0 ? 0 : 1) - (b.evals.length === 0 ? 0 : 1) || a.name.localeCompare(b.name, 'th'));
   chunk(ordered.length ? ordered : [], 5).forEach((grp, gi) => {
-    p = newPage(T('การเข้าประเมินของครูไทย', 'Thai co-teacher participation') + (gi > 0 ? ' (' + (gi + 1) + ')' : ''));
+    p = newPage(
+      T('การเข้าประเมินของครูไทย', 'Thai Co-Teacher Participation') + (gi > 0 ? ` (${gi + 1})` : ''),
+      T('ครูไทยที่มีเครื่องหมาย * ในตารางสอน (สอนร่วมครูต่างชาติ)', 'Thai teachers marked * in the timetable (co-teaching)')
+    );
     if (gi === 0) {
       const tl = mk('div', 'display:flex;gap:10px;margin-bottom:14px;', undefined, p);
-      tile(tl, T('ครูไทยที่มีคาบต้องประเมิน', 'Co-teachers with duty'), String(withDuty.length), '#6366f1');
-      tile(tl, T('เข้าประเมินแล้ว', 'Have evaluated'), String(withDuty.length - missing.length), '#10b981');
-      tile(tl, T('ยังไม่เข้าประเมิน', 'Not yet evaluated'), String(missing.length), '#e11d48');
+      tile(tl, T('ครูไทยที่มีคาบต้องประเมิน', 'Co-Teachers with Duty'), String(withDuty.length), 'lavender');
+      tile(tl, T('เข้าประเมินแล้ว', 'Evaluated'), String(withDuty.length - missing.length), 'mint');
+      tile(tl, T('ยังไม่เข้าประเมิน', 'Not Yet Evaluated'), String(missing.length), 'rose');
     }
-    const lines = (arr: string[]) => {
-      const max = 12;
-      return arr.length > max ? arr.slice(0, max).join('\n') + '\n+' + (arr.length - max) + T(' รายการ', ' more') : arr.join('\n') || '-';
+    const maxLines = 10;
+    const renderLines = (cell: HTMLElement, items: string[]) => {
+      if (!items.length) {
+        mk('span', 'color:#94A3B8;font-weight:600;', '—', cell);
+        return;
+      }
+      const box = mk('div', 'display:flex;flex-direction:column;gap:2.5px;width:100%;', undefined, cell);
+      items.slice(0, maxLines).forEach((ln) => {
+        mk('div', 'font-size:9.5px;color:#334155;line-height:1.38;', ln, box);
+      });
+      if (items.length > maxLines) {
+        mk('div', 'font-size:9px;font-weight:700;color:#7C5CCF;', `+${items.length - maxLines}${T(' รายการ', ' more')}`, box);
+      }
     };
-    table(
-      p,
-      [T('ครูไทย', 'Thai teacher'), T('สถานะ', 'Status'), T('ต้องเข้าประเมิน (วัน · คาบ · ชั้น · ครูต่างชาติ)', 'Assigned (day · period · class · foreign teacher)'), T('เข้าประเมินแล้ว (วันที่ · คาบ · ชั้น · ครูต่างชาติ)', 'Evaluated (date · period · class · foreign teacher)')],
-      ['17%', '13%', '35%', '35%'],
-      grp.map((x) => [
-        x.name,
-        x.evals.length === 0 ? (x.assigned.length ? T('ยังไม่เข้าประเมิน', 'Not yet evaluated') : '-') : T('เข้าแล้ว ', 'Done ') + x.evals.length + T(' ครั้ง', ' times'),
-        lines(x.assigned.map((a) => dayShort(a.day) + ' · ' + T('คาบ ', 'P') + a.period + ' · ' + a.cls + ' · ' + a.foreign)),
-        lines(x.evals.map((e) => shortDate(e.date) + ' · ' + (e.period ? T('คาบ ', 'P') + e.period : T('คาบ -', 'P -')) + ' · ' + e.cls + ' · ' + e.foreign)),
-      ])
-    );
+    makeSectionCard(p, {
+      title: T('รายการติดตามการเข้าประเมินของครูไทย', 'Co-Teacher Evaluation Log'),
+      subtitle: T('วัน · คาบ · ชั้น · ครูต่างชาติ', 'Day/Date · Period · Class · Teacher'),
+      headBg: '#F2ECFE',
+      headColor: '#4C3B80',
+      borderColor: '#E5DBFA',
+      mb: 0,
+      minRowHeight: 38,
+      cols: [
+        { label: T('ครูไทย', 'Thai Teacher'), width: '18%', align: 'left' },
+        { label: T('สถานะ', 'Status'), width: '15%', align: 'center' },
+        { label: T('ต้องเข้าประเมิน', 'Assigned Slots'), width: '33.5%', align: 'left' },
+        { label: T('เข้าประเมินแล้ว', 'Evaluated'), width: '33.5%', align: 'left' },
+      ],
+      rowCount: grp.length,
+      renderRow: (ri, cells) => {
+        const x = grp[ri];
+        mk('div', 'font-weight:700;color:#281F44;font-size:10px;word-break:break-word;line-height:1.38;', x.name, cells[0]);
+        if (x.evals.length > 0) {
+          mk('span', 'font-size:9.8px;font-weight:700;color:#1E6E54;line-height:1.35;', T(`เข้าแล้ว ${x.evals.length} ครั้ง`, `Done (${x.evals.length})`), cells[1]);
+        } else if (x.assigned.length > 0) {
+          mk('span', 'font-size:9.8px;font-weight:700;color:#A63D62;line-height:1.35;', T('ยังไม่เข้า', 'Pending'), cells[1]);
+        } else {
+          mk('span', 'color:#94A3B8;font-weight:600;', '—', cells[1]);
+        }
+        renderLines(
+          cells[2],
+          x.assigned.map((a) => `${dayShort(a.day)} · ${T('คาบ ', 'P')}${a.period} · ${a.cls} · ${a.foreign}`)
+        );
+        renderLines(
+          cells[3],
+          x.evals.map((e) => `${shortDate(e.date)} · ${e.period ? T('คาบ ', 'P') + e.period : T('คาบ -', 'P -')} · ${e.cls} · ${e.foreign}`)
+        );
+      },
+    });
   });
   if (!ordered.length) {
-    p = newPage(T('การเข้าประเมินของครูไทย', 'Thai co-teacher participation'));
-    mk('div', 'font-size:13px;color:#64748b;', T('ยังไม่มีข้อมูลการประเมินหรือครูไทยที่มีเครื่องหมาย *', 'No evaluations or co-teachers (*) found yet'), p);
+    p = newPage(T('การเข้าประเมินของครูไทย', 'Thai Co-Teacher Participation'));
+    const emptyBox = mk(
+      'div',
+      'border:1px dashed #DDD0FA;background:#FAF8FF;border-radius:14px;padding:24px;text-align:center;font-size:12px;font-weight:600;color:#6B6385;line-height:1.5;',
+      T('ยังไม่มีข้อมูลการประเมินหรือครูไทยที่มีเครื่องหมาย *', 'No evaluations or co-teachers (*) found yet'),
+      p
+    );
+    void emptyBox;
   }
+
+  // ==================== OPTIONAL ACADEMIC CHECKLIST SUMMARY PAGE ====================
+  if (o.includeChecklist && rs.length > 0) {
+    const chkMap = o.checklists || {};
+    const findChk = (r: TeacherReport): AcademicChecklistData | null => {
+      if (chkMap[r.key]) return chkMap[r.key];
+      const hitKey = Object.keys(chkMap).find((k) => sameTeacher(k, r.key));
+      return hitKey ? chkMap[hitKey] : null;
+    };
+    const totalSlots = rs.length * ACADEMIC_DELIVERABLES.length;
+    let doneSlots = 0;
+    let revSlots = 0;
+    let pendingSlots = 0;
+    let completeTeachers = 0;
+    rs.forEach((r) => {
+      const c = findChk(r);
+      let dCount = 0;
+      ACADEMIC_DELIVERABLES.forEach((item) => {
+        const st: AcademicChecklistStatus = c ? c[item.key] : 'pending';
+        if (st === 'submitted' || st === 'approved') {
+          doneSlots++;
+          dCount++;
+        } else if (st === 'revision') revSlots++;
+        else pendingSlots++;
+      });
+      if (dCount === ACADEMIC_DELIVERABLES.length) completeTeachers++;
+    });
+    const overallPct = totalSlots > 0 ? Math.round((doneSlots / totalSlots) * 100) : 0;
+
+    chunk(rs, 16).forEach((grp, gi) => {
+      p = newPage(
+        T('เช็กลิสต์เอกสารวิชาการ (Academic Checklist)', 'Academic Checklist') + (gi > 0 ? ` (${gi + 1})` : ''),
+        T('สถานะการส่งเอกสารวิชาการประจำภาคเรียน', 'Semester academic deliverable submission status')
+      );
+      if (gi === 0) {
+        const tl = mk('div', 'display:flex;gap:10px;margin-bottom:14px;', undefined, p);
+        tile(tl, T('ความคืบหน้าภาพรวม', 'Overall Progress'), `${overallPct}%`, 'lavender', `${doneSlots}/${totalSlots}`);
+        tile(tl, T('ส่งครบทุกข้อ', 'Complete'), `${completeTeachers} / ${rs.length}`, 'mint');
+        tile(tl, T('รอแก้ไข', 'Needs Revision'), String(revSlots), 'amber');
+        tile(tl, T('ยังไม่ส่ง', 'Pending'), String(pendingSlots), 'slate');
+      }
+      makeSectionCard(p, {
+        title: T('สรุปการส่งเอกสารวิชาการรายบุคคล', 'Academic Deliverables by Teacher'),
+        subtitle: T('ครบ 6 รายการต่อภาคเรียน', '6 deliverables per semester'),
+        headBg: '#F2ECFE',
+        headColor: '#4C3B80',
+        borderColor: '#E5DBFA',
+        mb: 0,
+        minRowHeight: 34,
+        cols: [
+          { label: T('ครูต่างชาติ', 'Foreign Teacher'), width: '24%', align: 'left' },
+          ...ACADEMIC_DELIVERABLES.map((d) => ({ label: th ? d.th : d.en, width: '11%', align: 'center' as const })),
+          { label: T('สรุป', 'Done'), width: '10%', align: 'center' },
+        ],
+        rowCount: grp.length,
+        renderRow: (ri, cells) => {
+          const r = grp[ri];
+          const c = findChk(r);
+          mk('div', 'font-weight:700;color:#281F44;font-size:10px;word-break:break-word;line-height:1.38;', r.name, cells[0]);
+          let done = 0;
+          ACADEMIC_DELIVERABLES.forEach((d, di) => {
+            const st: AcademicChecklistStatus = c ? c[d.key] : 'pending';
+            if (st === 'submitted' || st === 'approved') done++;
+            const meta = academicStatusMeta(st, th);
+            mk('span', `font-size:9.5px;font-weight:700;color:${meta.text};line-height:1.35;`, meta.label, cells[1 + di]);
+          });
+          const allDone = done === ACADEMIC_DELIVERABLES.length;
+          mk(
+            'span',
+            `font-size:10px;font-weight:700;color:${allDone ? '#1E6E54' : '#5638A8'};font-variant-numeric:tabular-nums;line-height:1.35;`,
+            `${done}/${ACADEMIC_DELIVERABLES.length}`,
+            cells[cells.length - 1]
+          );
+        },
+      });
+    });
+  }
+
+  // Stamp page numbers on every page footer
+  const totalPages = pages.length;
+  footerRightEls.forEach((el, idx) => {
+    el.textContent = `WorkLoop · ${o.semesterLabel} · ${o.issued} · ${T('หน้า ', 'Page ')}${idx + 1}/${totalPages}`;
+  });
   return pages;
 }
 
-function buildDetailedCsv(o: { lang: string; semesterLabel: string; issued: string; reports: TeacherReport[]; parts: ThaiPart[]; trend: TrendData }): { csv: string; preview: string[][] } {
+const escDoc = (s: unknown) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+function buildTeacherReportsDocHtml(o: {
+  list: TeacherReport[];
+  lang: string;
+  semesterLabel: string;
+  issued: string;
+  includeComments: boolean;
+  includeChecklist: boolean;
+  getChecklist: (r: TeacherReport) => AcademicChecklistData | null;
+}): string {
+  const th = o.lang === 'th';
+  const T = (a: string, b: string) => (th ? a : b);
+  const legend = SCALE.map((s) => `${s.value}=${th ? s.th : s.en}`).join(' · ');
+
+  const scoreBg = (avg: number | null) =>
+    avg === null ? '#F1F5F9' : avg >= 4.5 ? '#E6F8F1' : avg >= 3.5 ? '#E8F4FE' : avg >= 2.5 ? '#FEF7DF' : '#FCEEF3';
+  const scoreCol = (avg: number | null) =>
+    avg === null ? '#64748B' : avg >= 4.5 ? '#1E6E54' : avg >= 3.5 ? '#255E9E' : avg >= 2.5 ? '#9A6312' : '#A63D62';
+
+  const pagesHtml = o.list
+    .map((r, idx) => {
+      const tLow = r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N;
+      const sLow = r.student.n > 0 && r.student.n < LOW_STUDENT_N;
+      const star = (low: boolean) => (low ? ' *' : '');
+
+      const renderCriteriaTable = (title: string, stats: SourceStats, low: boolean, headBg: string, headCol: string, borderCol: string) => {
+        const rows = !stats.n
+          ? `<tr><td colspan="3" style="padding:8px 10px; color:#94A3B8; text-align:center; border:1px solid ${borderCol};">${T('ยังไม่มีข้อมูล', 'No data yet')}</td></tr>`
+          : stats.criteria
+              .map(
+                (c, ci) => `<tr style="background:${ci % 2 === 1 ? '#FCFAFF' : '#FFFFFF'};">
+                  <td style="padding:5px 8px; border:1px solid ${borderCol}; vertical-align:middle; color:#2D2545;">${escDoc(critName(c.name, th))}</td>
+                  <td style="width:14%; padding:5px 6px; border:1px solid ${borderCol}; text-align:center; vertical-align:middle; font-weight:bold; color:${scoreCol(c.avg)}; background:${scoreBg(c.avg)};">${escDoc(fmt(c.avg) + star(low))}</td>
+                  <td style="width:20%; padding:5px 6px; border:1px solid ${borderCol}; text-align:center; vertical-align:middle; color:#5B527A;">${escDoc(ratingLabel(c.avg, o.lang))}</td>
+                </tr>`
+              )
+              .join('');
+        return `
+          <table class="sec" style="border-color:${borderCol};">
+            <thead>
+              <tr><th colspan="3" style="background:${headBg}; color:${headCol}; border:1px solid ${borderCol}; text-align:left; padding:6px 10px;">${escDoc(title + star(low))}</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>`;
+      };
+
+      const checklistHtml = o.includeChecklist
+        ? (() => {
+            const chk = o.getChecklist(r);
+            const done = ACADEMIC_DELIVERABLES.filter((d) => {
+              const st = chk ? chk[d.key] : 'pending';
+              return st === 'submitted' || st === 'approved';
+            }).length;
+            const pct = Math.round((done / ACADEMIC_DELIVERABLES.length) * 100);
+            const row1 = ACADEMIC_DELIVERABLES.slice(0, 3);
+            const row2 = ACADEMIC_DELIVERABLES.slice(3, 6);
+            const renderRow = (items: typeof ACADEMIC_DELIVERABLES) =>
+              `<tr>${items
+                .map((d) => {
+                  const st: AcademicChecklistStatus = chk ? chk[d.key] : 'pending';
+                  const m = academicStatusMeta(st, th);
+                  return `<td style="width:33.33%; padding:6px 8px; border:1px solid #E5DBFA; background:${m.bg}; vertical-align:middle;">
+                    <div style="font-size:10pt; font-weight:bold; color:#281F44;">${escDoc(th ? d.th : d.en)}</div>
+                    <div style="font-size:9.5pt; font-weight:bold; color:${m.text}; margin-top:2px;">${escDoc(m.label)}</div>
+                  </td>`;
+                })
+                .join('')}</tr>`;
+            const noteRow = chk?.notes?.trim()
+              ? `<tr><td colspan="3" style="padding:5px 8px; border:1px solid #E5DBFA; background:#FAF8FF; font-size:9.5pt; color:#524A6E;"><strong>${T('หมายเหตุ:', 'Note:')}</strong> ${escDoc(chk.notes.trim())}</td></tr>`
+              : '';
+            return `
+              <table class="sec" style="border-color:#E5DBFA;">
+                <thead>
+                  <tr>
+                    <th colspan="2" style="background:#F3EEFF; color:#5638A8; border:1px solid #E5DBFA; text-align:left; padding:6px 10px;">${T('เช็กลิสต์เอกสารวิชาการ (Academic Checklist)', 'Academic Checklist')}</th>
+                    <th style="background:#F3EEFF; color:#4C3B80; border:1px solid #E5DBFA; text-align:right; padding:6px 10px;">${escDoc(`${done}/${ACADEMIC_DELIVERABLES.length} (${pct}%)`)}</th>
+                  </tr>
+                </thead>
+                <tbody>${renderRow(row1)}${renderRow(row2)}${noteRow}</tbody>
+              </table>`;
+          })()
+        : '';
+
+      const commentsHtml =
+        o.includeComments && (r.teacher.comments.length || r.student.comments.length)
+          ? (() => {
+              const colHtml = (items: CommentItem[]) =>
+                !items.length
+                  ? `<div style="color:#94A3B8;">${T('ไม่มีความเห็น', 'No comments')}</div>`
+                  : items
+                      .slice(0, 3)
+                      .map(
+                        (it) =>
+                          `<div style="margin-bottom:5px; padding-bottom:4px; border-bottom:1px solid #ECE7F8;">${it.date ? `<div style="font-size:9pt; font-weight:bold; color:#7C5CCF;">${escDoc(it.date)}</div>` : ''}<div>${escDoc(it.text)}</div></div>`
+                      )
+                      .join('');
+              return `
+                <table class="sec" style="border-color:#E5DBFA;">
+                  <thead>
+                    <tr>
+                      <th style="width:50%; background:#EDE6FE; color:#5638A8; border:1px solid #E5DBFA; text-align:left; padding:6px 10px;">${T('ความเห็นผู้ประเมิน (ล่าสุด)', 'Evaluator comments (latest)')}</th>
+                      <th style="width:50%; background:#E2F1FE; color:#255E9E; border:1px solid #D3E7FA; text-align:left; padding:6px 10px;">${T('ความเห็นจากผู้เรียน (ล่าสุด)', 'Student comments (latest)')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td style="vertical-align:top; padding:7px 9px; border:1px solid #E5DBFA; background:#FAF8FF;">${colHtml(r.teacher.comments)}</td>
+                      <td style="vertical-align:top; padding:7px 9px; border:1px solid #D3E7FA; background:#F6FAFF;">${colHtml(r.student.comments)}</td>
+                    </tr>
+                  </tbody>
+                </table>`;
+            })()
+          : '';
+
+      const classesStr = r.schedule?.classes?.length ? sortAndFormatClasses(r.schedule.classes, th).join(', ') : '-';
+      const subjectsStr = r.schedule?.subjects?.length ? r.schedule.subjects.join(', ') : '-';
+
+      return `
+        ${idx > 0 ? '<br clear="all" style="page-break-before:always;" />' : ''}
+        <table style="width:100%; border-collapse:collapse; background:#F4F0FF; border:1px solid #E7DFFA; margin-bottom:10px;">
+          <tr>
+            <td style="padding:10px 14px; vertical-align:middle;">
+              <div style="font-size:10.5pt; font-weight:bold; color:#7C5CCF;">${T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report')}</div>
+              <div style="font-size:17pt; font-weight:bold; color:#281F44; margin-top:2px;">${escDoc(r.name)}</div>
+              <div style="font-size:10pt; color:#5B527A; margin-top:2px;">${escDoc(o.semesterLabel)} · ${T('ออกรายงาน ', 'Issued ')}${escDoc(o.issued)}</div>
+            </td>
+            <td style="width:20%; text-align:center; padding:8px; background:#E8F4FE; border-left:1px solid #D8EBFC; vertical-align:middle;">
+              <div style="font-size:9.5pt; font-weight:bold; color:#255E9E;">${T('นิเทศการสอน', 'Observation')}</div>
+              <div style="font-size:15pt; font-weight:bold; color:#281F44;">${r.teacher.n ? escDoc(fmt(r.teacher.overall) + star(tLow)) : '-'}</div>
+              <div style="font-size:9pt; color:#5B527A;">${r.teacher.n ? `${r.teacher.n} ${T('ครั้ง', 'obs.')}` : T('ไม่มีข้อมูล', 'No data')}</div>
+            </td>
+            <td style="width:20%; text-align:center; padding:8px; background:#E6F8F1; border-left:1px solid #D1F3E6; vertical-align:middle;">
+              <div style="font-size:9.5pt; font-weight:bold; color:#1E6E54;">${T('ผลจากผู้เรียน', 'Students')}</div>
+              <div style="font-size:15pt; font-weight:bold; color:#281F44;">${r.student.n ? escDoc(fmt(r.student.overall) + star(sLow)) : '-'}</div>
+              <div style="font-size:9pt; color:#5B527A;">${r.student.n ? `${r.student.n} ${T('คน', 'resp.')}` : T('ไม่มีข้อมูล', 'No data')}</div>
+            </td>
+          </tr>
+        </table>
+        <table style="width:100%; border-collapse:collapse; background:#F8F6FF; border:1px solid #EAE2FA; margin-bottom:10px; font-size:10.5pt;">
+          <tr>
+            <td style="width:28%; padding:7px 10px; border-right:1px solid #E4DBFA; vertical-align:middle;">
+              <div style="font-size:9.5pt; font-weight:bold; color:#7C5CCF;">${T('ภาระงานสอน', 'Teaching Load')}</div>
+              <div style="font-weight:bold; color:#281F44;">${r.schedule ? `${r.schedule.periods} ${T('คาบ/สัปดาห์', 'periods/wk')} (${r.schedule.classes.length} ${T('ห้อง', 'classes')})` : '-'}</div>
+            </td>
+            <td style="padding:7px 10px; vertical-align:middle; color:#334155;">
+              <div><strong>${T('วิชา:', 'Subjects:')}</strong> ${escDoc(subjectsStr)}</div>
+              <div><strong>${T('ชั้นเรียน:', 'Classes:')}</strong> ${escDoc(classesStr)}</div>
+            </td>
+          </tr>
+        </table>
+        ${renderCriteriaTable(T('ผลการสังเกตการสอน (รายด้าน)', 'Teaching observation by criterion'), r.teacher, tLow, '#E8F4FE', '#255E9E', '#DCECF9')}
+        ${renderCriteriaTable(T('ผลจากผู้เรียน (รายด้าน)', 'Student feedback by criterion'), r.student, sLow, '#E6F8F1', '#1E6E54', '#D3EFE4')}
+        ${checklistHtml}
+        ${commentsHtml}
+        <div style="margin-top:8px; padding-top:6px; border-top:1px solid #EAE4F6; font-size:8.5pt; color:#6B6385;">
+          ${T('สเกลคะแนน: ', 'Scale: ')}${escDoc(legend)} · WorkLoop · ${escDoc(o.semesterLabel)} · ${escDoc(o.issued)}
+        </div>`;
+    })
+    .join('');
+
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<title>${escDoc(T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'))}</title>
+<style>
+  @page { size: A4 portrait; margin: 1.3cm; }
+  body { font-family: "Sarabun", "TH Sarabun New", "Noto Sans Thai", Arial, sans-serif; font-size: 11pt; color: #2D2545; line-height: 1.45; }
+  table.sec { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 10.5pt; }
+</style>
+</head>
+<body>${pagesHtml}</body>
+</html>`;
+}
+
+function buildDetailedDocHtml(o: {
+  lang: string;
+  semesterLabel: string;
+  issued: string;
+  reports: TeacherReport[];
+  parts: ThaiPart[];
+  trend: TrendData;
+  includeChecklist?: boolean;
+  checklists?: Record<string, AcademicChecklistData>;
+}): string {
+  const th = o.lang === 'th';
+  const T = (a: string, b: string) => (th ? a : b);
+  const rs = o.reports;
+  const none = rs.filter((r) => r.teacher.n === 0).length;
+  const lowN = rs.filter((r) => r.teacher.n > 0 && r.teacher.n < LOW_TEACHER_N).length;
+
+  const banner = (title: string) => `
+    <table style="width:100%; border-collapse:collapse; background:#F4F0FF; border:1px solid #E7DFFA; margin-bottom:10px;">
+      <tr>
+        <td style="padding:10px 14px; vertical-align:middle;">
+          <div style="font-size:10pt; font-weight:bold; color:#7C5CCF;">${T('รายงานภาพรวมแบบละเอียด', 'Detailed Overview Report')}</div>
+          <div style="font-size:16pt; font-weight:bold; color:#281F44;">${escDoc(title)}</div>
+        </td>
+        <td style="text-align:right; padding:10px 14px; vertical-align:middle; font-size:10pt; color:#5B527A;">
+          <div style="font-weight:bold; color:#4C3B80;">${escDoc(o.semesterLabel)}</div>
+          <div>${T('วันที่ออกรายงาน ', 'Issued ')}${escDoc(o.issued)}</div>
+        </td>
+      </tr>
+    </table>`;
+
+  const avgRows = rs
+    .map(
+      (r, i) => `<tr style="background:${i % 2 === 1 ? '#FCFAFF' : '#FFFFFF'};">
+        <td style="padding:6px 8px; border:1px solid #E5DBFA; font-weight:bold; vertical-align:middle;">${escDoc(r.name)}</td>
+        <td style="padding:6px 8px; border:1px solid #E5DBFA; text-align:center; vertical-align:middle;">${r.teacher.n && r.teacher.overall !== null ? escDoc(`${fmt(r.teacher.overall)}${r.teacher.n < LOW_TEACHER_N ? ' *' : ''} (n=${r.teacher.n})`) : '—'}</td>
+        <td style="padding:6px 8px; border:1px solid #E5DBFA; text-align:center; vertical-align:middle;">${r.student.n && r.student.overall !== null ? escDoc(`${fmt(r.student.overall)}${r.student.n < LOW_STUDENT_N ? ' *' : ''} (n=${r.student.n})`) : '—'}</td>
+        <td style="padding:6px 8px; border:1px solid #E5DBFA; text-align:center; vertical-align:middle;">${r.schedule ? r.schedule.periods : '—'}</td>
+      </tr>`
+    )
+    .join('');
+
+  const trendHtml =
+    o.trend && o.trend.sems.length >= 2
+      ? (() => {
+          const { sems, rows } = o.trend;
+          const isTwo = sems.length === 2;
+          const tW = isTwo ? 38 : 30;
+          const sW = isTwo ? 22 : Math.floor(54 / sems.length);
+          const cW = isTwo ? 18 : 100 - tW - sW * sems.length;
+          return `
+            <table class="sec">
+              <thead>
+                <tr><th colspan="${sems.length + 2}" style="background:#E8F4FE; color:#255E9E; border:1px solid #D6E8FA; text-align:left; padding:6px 10px;">${T('เปรียบเทียบข้ามภาคเรียน (O = สังเกตการสอน, S = ผู้เรียน)', 'Semester Comparison (O = Observation, S = Students)')}</th></tr>
+                <tr style="background:#F4F9FE; color:#5B527A;">
+                  <th style="width:${tW}%; padding:6px 8px; border:1px solid #D6E8FA; text-align:left;">${T('ครูต่างชาติ', 'Foreign Teacher')}</th>
+                  ${sems.map((s) => `<th style="width:${sW}%; padding:6px 8px; border:1px solid #D6E8FA; text-align:center;">${escDoc((th ? 'ภาค ' : 'Term ') + s.term + '/' + s.year)}</th>`).join('')}
+                  <th style="width:${cW}%; padding:6px 8px; border:1px solid #D6E8FA; text-align:center;">${T('เปลี่ยนแปลง', 'Change (obs.)')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows
+                  .map((r, i) => {
+                    const obs = sems.map((s) => r.vals[s.id]).map((v) => (v && v.t !== null ? v.t : null));
+                    const have = obs.filter((x) => x !== null) as number[];
+                    const d = have.length >= 2 ? have[have.length - 1] - have[0] : null;
+                    const deltaTxt = d === null ? '—' : Math.abs(d) < 0.05 ? '= 0.00' : d > 0 ? `+${d.toFixed(2)}` : d.toFixed(2);
+                    return `<tr style="background:${i % 2 === 1 ? '#FCFAFF' : '#FFFFFF'};">
+                      <td style="padding:6px 8px; border:1px solid #D6E8FA; font-weight:bold; vertical-align:middle;">${escDoc(r.name)}</td>
+                      ${sems
+                        .map((s) => {
+                          const v = r.vals[s.id];
+                          if (!v) return `<td style="padding:6px 8px; border:1px solid #D6E8FA; text-align:center; vertical-align:middle;">—</td>`;
+                          const ot = v.tn && v.t !== null ? `${fmt(v.t)}${v.tn < LOW_TEACHER_N ? '*' : ''} (n=${v.tn})` : '—';
+                          const st = v.sn && v.s !== null ? `${fmt(v.s)}${v.sn < LOW_STUDENT_N ? '*' : ''} (n=${v.sn})` : '—';
+                          return `<td style="padding:6px 8px; border:1px solid #D6E8FA; text-align:center; vertical-align:middle;">O ${escDoc(ot)}<br/>S ${escDoc(st)}</td>`;
+                        })
+                        .join('')}
+                      <td style="padding:6px 8px; border:1px solid #D6E8FA; text-align:center; font-weight:bold; vertical-align:middle;">${escDoc(deltaTxt)}</td>
+                    </tr>`;
+                  })
+                  .join('')}
+              </tbody>
+            </table>`;
+        })()
+      : '';
+
+  const partOrdered = [...o.parts].sort((a, b) => (a.evals.length === 0 ? 0 : 1) - (b.evals.length === 0 ? 0 : 1) || a.name.localeCompare(b.name, 'th'));
+  const partHtml = `
+    <br clear="all" style="page-break-before:always;" />
+    ${banner(T('การเข้าประเมินของครูไทย', 'Thai Co-Teacher Participation'))}
+    <table class="sec">
+      <thead>
+        <tr style="background:#F2ECFE; color:#4C3B80;">
+          <th style="width:20%; padding:6px 8px; border:1px solid #E5DBFA; text-align:left;">${T('ครูไทย', 'Thai Teacher')}</th>
+          <th style="width:14%; padding:6px 8px; border:1px solid #E5DBFA; text-align:center;">${T('สถานะ', 'Status')}</th>
+          <th style="width:33%; padding:6px 8px; border:1px solid #E5DBFA; text-align:left;">${T('ต้องเข้าประเมิน', 'Assigned Slots')}</th>
+          <th style="width:33%; padding:6px 8px; border:1px solid #E5DBFA; text-align:left;">${T('เข้าประเมินแล้ว', 'Evaluated')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${
+          partOrdered.length === 0
+            ? `<tr><td colspan="4" style="padding:12px; border:1px solid #E5DBFA; text-align:center; color:#94A3B8;">${T('ยังไม่มีข้อมูล', 'No data yet')}</td></tr>`
+            : partOrdered
+                .map(
+                  (x, i) => `<tr style="background:${i % 2 === 1 ? '#FCFAFF' : '#FFFFFF'};">
+                    <td style="padding:6px 8px; border:1px solid #E5DBFA; font-weight:bold; vertical-align:middle;">${escDoc(x.name)}</td>
+                    <td style="padding:6px 8px; border:1px solid #E5DBFA; text-align:center; vertical-align:middle;">${escDoc(x.evals.length > 0 ? T(`เข้าแล้ว ${x.evals.length} ครั้ง`, `Done ${x.evals.length}`) : x.assigned.length ? T('ยังไม่เข้า', 'Pending') : '—')}</td>
+                    <td style="padding:6px 8px; border:1px solid #E5DBFA; vertical-align:middle;">${x.assigned.length ? x.assigned.map((a) => escDoc(`${dayShort(a.day)} · ${T('คาบ ', 'P')}${a.period} · ${a.cls} · ${a.foreign}`)).join('<br/>') : '—'}</td>
+                    <td style="padding:6px 8px; border:1px solid #E5DBFA; vertical-align:middle;">${x.evals.length ? x.evals.map((e) => escDoc(`${shortDate(e.date)} · ${e.period ? T('คาบ ', 'P') + e.period : T('คาบ -', 'P -')} · ${e.cls} · ${e.foreign}`)).join('<br/>') : '—'}</td>
+                  </tr>`
+                )
+                .join('')
+        }
+      </tbody>
+    </table>`;
+
+  const checklistSectionHtml =
+    o.includeChecklist && rs.length > 0
+      ? (() => {
+          const chkMap = o.checklists || {};
+          const findChk = (r: TeacherReport): AcademicChecklistData | null => {
+            if (chkMap[r.key]) return chkMap[r.key];
+            const hitKey = Object.keys(chkMap).find((k) => sameTeacher(k, r.key));
+            return hitKey ? chkMap[hitKey] : null;
+          };
+          return `
+            <br clear="all" style="page-break-before:always;" />
+            ${banner(T('เช็กลิสต์เอกสารวิชาการ (Academic Checklist)', 'Academic Checklist'))}
+            <table class="sec">
+              <thead>
+                <tr style="background:#F2ECFE; color:#4C3B80;">
+                  <th style="padding:6px 8px; border:1px solid #E5DBFA; text-align:left;">${T('ครูต่างชาติ', 'Foreign Teacher')}</th>
+                  ${ACADEMIC_DELIVERABLES.map((d) => `<th style="padding:6px 5px; border:1px solid #E5DBFA; text-align:center;">${escDoc(th ? d.th : d.en)}</th>`).join('')}
+                  <th style="padding:6px 6px; border:1px solid #E5DBFA; text-align:center;">${T('สรุป', 'Done')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rs
+                  .map((r, i) => {
+                    const c = findChk(r);
+                    let done = 0;
+                    const cols = ACADEMIC_DELIVERABLES.map((d) => {
+                      const st: AcademicChecklistStatus = c ? c[d.key] : 'pending';
+                      if (st === 'submitted' || st === 'approved') done++;
+                      const m = academicStatusMeta(st, th);
+                      return `<td style="padding:5px 4px; border:1px solid #E5DBFA; text-align:center; vertical-align:middle; background:${m.bg}; color:${m.text}; font-weight:bold; font-size:9.5pt;">${escDoc(m.label)}</td>`;
+                    }).join('');
+                    return `<tr style="background:${i % 2 === 1 ? '#FCFAFF' : '#FFFFFF'};">
+                      <td style="padding:6px 8px; border:1px solid #E5DBFA; font-weight:bold; vertical-align:middle;">${escDoc(r.name)}</td>
+                      ${cols}
+                      <td style="padding:6px 6px; border:1px solid #E5DBFA; text-align:center; font-weight:bold; vertical-align:middle;">${done}/${ACADEMIC_DELIVERABLES.length}</td>
+                    </tr>`;
+                  })
+                  .join('')}
+              </tbody>
+            </table>`;
+        })()
+      : '';
+
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<title>${escDoc(T('รายงานภาพรวมแบบละเอียด', 'Detailed Overview Report'))}</title>
+<style>
+  @page { size: A4 portrait; margin: 1.3cm; }
+  body { font-family: "Sarabun", "TH Sarabun New", "Noto Sans Thai", Arial, sans-serif; font-size: 11pt; color: #2D2545; line-height: 1.45; }
+  table.sec { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 10pt; }
+</style>
+</head>
+<body>
+  ${banner(T('ภาพรวมผลการประเมิน', 'Evaluation Overview'))}
+  <table style="width:100%; border-collapse:separate; border-spacing:6px; margin-bottom:10px;">
+    <tr>
+      <td style="width:25%; background:#F4F0FF; border:1px solid #E3D9FA; padding:8px 10px;"><div style="font-size:9.5pt; color:#6B46C1; font-weight:bold;">${T('ครูต่างชาติ', 'Foreign Teachers')}</div><div style="font-size:16pt; font-weight:bold; color:#281F44;">${rs.length}</div></td>
+      <td style="width:25%; background:#E6F8F1; border:1px solid #CBEFE1; padding:8px 10px;"><div style="font-size:9.5pt; color:#1E6E54; font-weight:bold;">${T('ข้อมูลเพียงพอ', 'Enough Data')}</div><div style="font-size:16pt; font-weight:bold; color:#154F3C;">${rs.length - none - lowN}</div></td>
+      <td style="width:25%; background:#FEF8E2; border:1px solid #F6E3A6; padding:8px 10px;"><div style="font-size:9.5pt; color:#9A6312; font-weight:bold;">${T('ข้อมูลยังน้อย', 'Limited Data')}</div><div style="font-size:16pt; font-weight:bold; color:#6B4208;">${lowN}</div></td>
+      <td style="width:25%; background:#FCEEF3; border:1px solid #F5D2DF; padding:8px 10px;"><div style="font-size:9.5pt; color:#A63D62; font-weight:bold;">${T('ยังไม่เคยถูกสังเกต', 'Never Observed')}</div><div style="font-size:16pt; font-weight:bold; color:#7D2847;">${none}</div></td>
+    </tr>
+  </table>
+  <table class="sec">
+    <thead>
+      <tr><th colspan="4" style="background:#F2ECFE; color:#4C3B80; border:1px solid #E5DBFA; text-align:left; padding:6px 10px;">${T('คะแนนเฉลี่ยรายครู (เต็ม 5)', 'Average Score per Teacher (Out of 5)')}</th></tr>
+      <tr style="background:#FAF8FF; color:#5B527A;">
+        <th style="width:38%; padding:6px 8px; border:1px solid #E5DBFA; text-align:left;">${T('ครูต่างชาติ', 'Foreign Teacher')}</th>
+        <th style="width:22%; padding:6px 8px; border:1px solid #E5DBFA; text-align:center;">${T('สังเกตการสอน', 'Observation')}</th>
+        <th style="width:22%; padding:6px 8px; border:1px solid #E5DBFA; text-align:center;">${T('ผลจากผู้เรียน', 'Students')}</th>
+        <th style="width:18%; padding:6px 8px; border:1px solid #E5DBFA; text-align:center;">${T('คาบ/สัปดาห์', 'Periods/wk')}</th>
+      </tr>
+    </thead>
+    <tbody>${avgRows}</tbody>
+  </table>
+  ${trendHtml}
+  ${partHtml}
+  ${checklistSectionHtml}
+</body>
+</html>`;
+}
+
+function buildDetailedCsv(o: {
+  lang: string;
+  semesterLabel: string;
+  issued: string;
+  reports: TeacherReport[];
+  parts: ThaiPart[];
+  trend: TrendData;
+  includeChecklist?: boolean;
+  checklists?: Record<string, AcademicChecklistData>;
+}): { csv: string; preview: string[][] } {
   const th = o.lang === 'th';
   const T = (a: string, b: string) => (th ? a : b);
   const rows: string[][] = [];
@@ -1437,6 +2361,32 @@ function buildDetailedCsv(o: { lang: string; semesterLabel: string; issued: stri
   add(T('5) บันทึกการประเมินของครูไทย', '5) Evaluation log by Thai teachers'));
   add(T('ครูไทย', 'Thai teacher'), T('วันที่', 'Date'), T('ครูต่างชาติ', 'Foreign teacher'), T('ชั้น', 'Class'), T('คาบ (ตามตารางสอน)', 'Period (from schedule)'));
   o.parts.forEach((x) => x.evals.forEach((e) => add(x.name, e.date, e.foreign, e.cls, e.period)));
+  if (o.includeChecklist) {
+    const chkMap = o.checklists || {};
+    const findChk = (r: TeacherReport): AcademicChecklistData | null => {
+      if (chkMap[r.key]) return chkMap[r.key];
+      const hitKey = Object.keys(chkMap).find((k) => sameTeacher(k, r.key));
+      return hitKey ? chkMap[hitKey] : null;
+    };
+    blank();
+    add(T('6) เช็กลิสต์เอกสารวิชาการ (Academic Checklist)', '6) Academic Checklist'));
+    add(
+      T('ครูต่างชาติ', 'Foreign teacher'),
+      ...ACADEMIC_DELIVERABLES.map((d) => (th ? d.th : d.en)),
+      T('ส่งแล้ว', 'Completed'),
+      T('หมายเหตุ', 'Notes')
+    );
+    o.reports.forEach((r) => {
+      const c = findChk(r);
+      let done = 0;
+      const statuses = ACADEMIC_DELIVERABLES.map((d) => {
+        const st: AcademicChecklistStatus = c ? c[d.key] : 'pending';
+        if (st === 'submitted' || st === 'approved') done++;
+        return academicStatusMeta(st, th).label;
+      });
+      add(r.name, ...statuses, `${done}/${ACADEMIC_DELIVERABLES.length}`, c?.notes || '');
+    });
+  }
   const esc = (c: string) => '"' + c.replace(/"/g, '""') + '"';
   return { csv: rows.map((r) => r.map(esc).join(',')).join('\r\n'), preview: rows.slice(0, 40) };
 }
@@ -1527,8 +2477,8 @@ function CoverageCard({ reports, th, dark, card, sub, lang }: { reports: any[]; 
   );
 }
 
-function ParticipationCard({ parts, th, dark, card, sub, busy, disabled, onPdf, onCsv }: {
-  parts: ThaiPart[]; th: boolean; dark: boolean; card: string; sub: string; busy: string | null; disabled: boolean; onPdf: () => void; onCsv: () => void;
+function ParticipationCard({ parts, th, dark, card, sub, busy, disabled, onPdf, onDoc, onCsv }: {
+  parts: ThaiPart[]; th: boolean; dark: boolean; card: string; sub: string; busy: string | null; disabled: boolean; onPdf: () => void; onDoc: () => void; onCsv: () => void;
 }) {
   const duty = parts.filter((p) => p.assigned.length > 0);
   const missing = duty.filter((p) => p.evals.length === 0);
@@ -1537,7 +2487,7 @@ function ParticipationCard({ parts, th, dark, card, sub, busy, disabled, onPdf, 
   const ordered = ordered0.filter((p) => (sel === 'done' ? p.evals.length > 0 : sel === 'none' ? p.assigned.length > 0 && p.evals.length === 0 : sel === 'all' ? p.assigned.length > 0 || p.evals.length > 0 : false));
   const chip = (cls: string, on?: boolean) => 'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-black cursor-pointer transition-all ' + cls + (on ? ' ring-2 ring-purple-400' : ' opacity-80 hover:opacity-100');
   const slotChip = dark ? 'border-slate-700 bg-slate-800 text-slate-200' : 'border-slate-200 bg-white text-slate-700';
-  const btn = 'flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-[11px] font-black flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50 ';
+  const btn = 'flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-[11px] font-black flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer transition-colors ';
   return (
     <div className={'rounded-2xl sm:rounded-3xl border p-3.5 sm:p-5 flex flex-col min-w-0 ' + card}>
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
@@ -1606,11 +2556,15 @@ function ParticipationCard({ parts, th, dark, card, sub, busy, disabled, onPdf, 
         </p>
       )}
       <div className="flex flex-row flex-wrap gap-2 mt-auto pt-3">
-        <button type="button" disabled={disabled || !!busy} onClick={onPdf} className={btn + 'bg-purple-600 text-white hover:bg-purple-700'}>
+        <button type="button" disabled={disabled || !!busy} onClick={onPdf} className={btn + 'bg-violet-600 text-white hover:bg-violet-700'}>
           <Download className="w-3.5 h-3.5" />
-          {busy === 'detail-pdf' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'รายงานละเอียด (PDF)' : 'Detailed report (PDF)'}
+          {busy === 'detail-pdf' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'รายงานละเอียด (PDF)' : 'Detailed (PDF)'}
         </button>
-        <button type="button" disabled={disabled || !!busy} onClick={onCsv} className={btn + 'border border-purple-300 text-purple-700 hover:bg-purple-50'}>
+        <button type="button" disabled={disabled || !!busy} onClick={onDoc} className={btn + (dark ? 'border border-sky-700/70 bg-sky-950/35 text-sky-300 hover:bg-sky-950/60' : 'border border-sky-300 bg-sky-50/70 text-sky-700 hover:bg-sky-100/80')}>
+          <FileText className="w-3.5 h-3.5" />
+          {busy === 'detail-doc' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'รายงานละเอียด (Docs)' : 'Detailed (Docs)'}
+        </button>
+        <button type="button" disabled={disabled || !!busy} onClick={onCsv} className={btn + (dark ? 'border border-violet-700/60 text-violet-300 hover:bg-violet-950/40' : 'border border-violet-300 text-violet-700 hover:bg-violet-50')}>
           <Download className="w-3.5 h-3.5" />
           {busy === 'detail-csv' ? (th ? 'กำลังสร้าง...' : 'Creating...') : th ? 'ข้อมูล (Excel/CSV)' : 'Data (Excel/CSV)'}
         </button>

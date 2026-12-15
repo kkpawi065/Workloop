@@ -221,21 +221,21 @@ I am here to help you analyze schedules, student evaluations, and school teachin
       {/* Top Header Panel */}
       <div className={`p-4 sm:p-5 flex items-center justify-between border-b shrink-0 ${
         theme === 'dark' 
-          ? 'bg-purple-950/40 border-slate-900/30' 
-          : 'bg-gradient-to-r from-purple-50 to-pink-50 border-purple-100/20'
+          ? 'bg-blue-950/25 border-slate-800/60' 
+          : 'bg-gradient-to-r from-blue-50/90 to-purple-50/80 border-blue-100/70'
       }`} id="ai-chatbot-header">
         <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-10 h-10 rounded-2xl bg-gradient-to-tr from-pink-500 to-purple-500 text-white shadow-md animate-pulse">
+          <div className="flex items-center justify-center w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-purple-500 text-white shadow-sm">
             <Bot className="w-5 h-5" />
           </div>
           <div>
             <h3 className="font-black text-sm tracking-tight flex items-center gap-1.5">
               <span>{lang === 'th' ? 'ผู้ช่วยอัจฉริยะ WorkLoop AI' : 'WorkLoop AI Companion'}</span>
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[8px] font-bold bg-pink-500 text-white uppercase tracking-wider">
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[8px] font-bold bg-blue-600 text-white uppercase tracking-wider">
                 Stable
               </span>
             </h3>
-            <p className="text-[10px] opacity-70">
+            <p className="text-[10px] opacity-75">
               {lang === 'th' ? 'วิเคราะห์ตาราง สอน และจิตวิทยาจัดการชั้นเรียน' : 'Local insights & academic advisory model'}
             </p>
           </div>
@@ -244,10 +244,10 @@ I am here to help you analyze schedules, student evaluations, and school teachin
         <button 
           onClick={handleClearHistory}
           disabled={messages.length <= 1}
-          className={`p-2 rounded-xl transition-all hover:scale-105 active:scale-95 ${
+          className={`p-2 rounded-xl transition-all hover:scale-105 active:scale-95 cursor-pointer ${
             theme === 'dark' 
-              ? 'hover:bg-purple-900/40 text-purple-400 hover:text-red-400' 
-              : 'hover:bg-purple-100 text-purple-600 hover:text-red-500'
+              ? 'hover:bg-blue-900/40 text-blue-300 hover:text-rose-400' 
+              : 'hover:bg-blue-100 text-blue-700 hover:text-rose-600'
           } disabled:opacity-30 disabled:pointer-events-none`}
           title={lang === 'th' ? 'ล้างการแชท' : 'Clear discussion'}
         >
@@ -267,26 +267,26 @@ I am here to help you analyze schedules, student evaluations, and school teachin
             {/* Avatar icon */}
             <div className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center text-xs font-black select-none ${
               msg.role === 'user' 
-                ? 'bg-pink-500 text-white' 
-                : (theme === 'dark' ? 'bg-[#211a47] text-purple-300 border border-purple-800/40' : 'bg-purple-100 text-purple-800 border border-purple-200/50')
+                ? 'bg-blue-600 text-white' 
+                : (theme === 'dark' ? 'bg-[#1e2242] text-blue-300 border border-blue-800/40' : 'bg-purple-100 text-purple-800 border border-purple-200/60')
             }`}>
-              {msg.role === 'user' ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4 text-purple-400" />}
+              {msg.role === 'user' ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4 text-purple-600 dark:text-purple-300" />}
             </div>
 
             {/* Bubble contents */}
             <div className="flex flex-col">
               <div className={`px-4 py-3 rounded-[1.3rem] text-sm leading-relaxed shadow-xs ${
                 msg.role === 'user'
-                  ? 'bg-pink-500 text-white rounded-tr-none text-right'
+                  ? 'bg-blue-600 text-white rounded-tr-none text-right'
                   : (theme === 'dark' 
-                      ? 'bg-[#1b153b] text-slate-100 rounded-tl-none border border-purple-950/20' 
-                      : 'bg-[#faf7ff] text-purple-950 rounded-tl-none border border-purple-100/40')
+                      ? 'bg-[#1a1d38] text-slate-100 rounded-tl-none border border-purple-900/30' 
+                      : 'bg-[#f8f6ff] text-purple-950 rounded-tl-none border border-purple-100')
               }`}>
                 <div className="markdown-body prose dark:prose-invert max-w-none text-left prose-sm leading-relaxed bullet-list text-[13px] sm:text-sm">
                   <Markdown>{msg.text}</Markdown>
                 </div>
               </div>
-              <span className={`text-[9px] mt-1 opacity-50 px-1 ${
+              <span className={`text-[9px] mt-1 opacity-60 px-1 ${
                 msg.role === 'user' ? 'text-right' : 'text-left'
               }`}>
                 {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -298,16 +298,16 @@ I am here to help you analyze schedules, student evaluations, and school teachin
         {loading && (
           <div className="flex items-start gap-2.5 max-w-[85%] mr-auto">
             <div className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center text-xs ${
-              theme === 'dark' ? 'bg-[#211a47] text-purple-300' : 'bg-purple-100 text-purple-800'
+              theme === 'dark' ? 'bg-[#1e2242] text-blue-300' : 'bg-blue-100 text-blue-800'
             }`}>
-              <Bot className="w-4 h-4 animate-bounce text-purple-500" />
+              <Bot className="w-4 h-4 animate-bounce text-blue-600 dark:text-blue-300" />
             </div>
             <div className="flex flex-col">
               <div className={`px-4 py-3.5 rounded-[1.3rem] rounded-tl-none shadow-xs flex items-center gap-2 ${
-                theme === 'dark' ? 'bg-[#1b153b] border border-purple-950/20' : 'bg-purple-50 border border-purple-100'
+                theme === 'dark' ? 'bg-[#1a1d38] border border-blue-900/30' : 'bg-blue-50 border border-blue-100'
               }`}>
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-pink-500" />
-                <span className="text-xs opacity-80 font-black tracking-tight animate-pulse text-pink-500">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-300" />
+                <span className="text-xs font-black tracking-tight animate-pulse text-blue-700 dark:text-blue-300">
                   {lang === 'th' ? 'กริ่งๆ กำลังวิเคราะห์สูตรความรอบรู้อยู่ค่ะ...' : 'AI brain cells processing...'}
                 </span>
               </div>
@@ -320,20 +320,20 @@ I am here to help you analyze schedules, student evaluations, and school teachin
 
       {/* Suggested Quick Queries Banner */}
       <div className={`p-3 border-t shrink-0 flex overflow-x-auto gap-2 scrollbar-none scroll-smooth ${
-        theme === 'dark' ? 'bg-purple-950/15 border-slate-900/30' : 'bg-purple-50/20 border-purple-50'
+        theme === 'dark' ? 'bg-blue-950/15 border-slate-800/50' : 'bg-blue-50/40 border-blue-100/70'
       }`} id="ai-chatbot-suggestions">
         {suggestedQuestions.map((q, idx) => (
           <button
             key={idx}
             onClick={() => handleSendMessage(q.query)}
             disabled={loading}
-            className={`text-[10px] font-black shrink-0 px-3 py-1.5 rounded-full border flex items-center gap-1.5 transition-all active:scale-95 duration-200 ${
+            className={`text-[10px] font-black shrink-0 px-3 py-1.5 rounded-full border flex items-center gap-1.5 transition-all active:scale-95 duration-200 cursor-pointer ${
               theme === 'dark' 
-                ? 'bg-[#181238] hover:bg-[#221a4f] border-purple-900/50 text-purple-300 disabled:opacity-40' 
-                : 'bg-white hover:bg-purple-50/50 border-purple-200/50 text-purple-800 disabled:opacity-40 shadow-xs'
+                ? 'bg-[#181b36] hover:bg-[#22274a] border-blue-800/40 text-blue-200 disabled:opacity-40' 
+                : 'bg-white hover:bg-blue-50 border-blue-200/70 text-blue-900 disabled:opacity-40 shadow-xs'
             }`}
           >
-            <Sparkles className="w-3 h-3 text-pink-500" />
+            <Sparkles className="w-3 h-3 text-blue-500" />
             <span>{q.text}</span>
           </button>
         ))}
@@ -346,7 +346,7 @@ I am here to help you analyze schedules, student evaluations, and school teachin
           handleSendMessage(inputMsg);
         }}
         className={`p-3 border-t flex gap-2 items-center shrink-0 ${
-          theme === 'dark' ? 'bg-[#110d29] border-slate-900/30' : 'bg-white border-purple-100/40'
+          theme === 'dark' ? 'bg-[#141629] border-slate-800/60' : 'bg-white border-blue-100/70'
         }`}
         id="ai-chatbot-input-form"
       >
@@ -361,8 +361,8 @@ I am here to help you analyze schedules, student evaluations, and school teachin
           }
           className={`flex-1 px-4 py-2.5 text-xs sm:text-sm rounded-2xl outline-none border transition-all ${
             theme === 'dark'
-              ? 'bg-[#19143d] border-purple-950/40 focus:border-pink-500 text-white placeholder-slate-500'
-              : 'bg-purple-50/50 border-purple-100 focus:border-purple-500 text-purple-950 placeholder-purple-400'
+              ? 'bg-[#1a1d38] border-slate-700 focus:border-blue-400 text-white placeholder-slate-400'
+              : 'bg-white border-blue-200/80 focus:border-blue-500 text-purple-950 placeholder-slate-400'
           }`}
           disabled={loading}
           maxLength={1200}
@@ -370,7 +370,7 @@ I am here to help you analyze schedules, student evaluations, and school teachin
         <button
           type="submit"
           disabled={!inputMsg.trim() || loading}
-          className="p-2.5 sm:p-3 rounded-2xl bg-purple-600 hover:bg-purple-700 active:scale-95 transition-all text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
+          className="p-2.5 sm:p-3 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all text-white shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
         >
           <Send className="w-4 h-4" />
         </button>
