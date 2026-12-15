@@ -6275,12 +6275,12 @@ export default function ScheduleViewer({
           : "flex-row items-center"
       )}>
         <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
-          <div className={cn("w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-indigo-500/15 text-indigo-300" : "bg-indigo-50 text-indigo-500")}>
+          <div className={cn("w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0", theme === 'dark' ? "bg-pink-500/15 text-pink-300" : "bg-pink-50 text-pink-600")}>
             <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <h3 className={cn("text-base sm:text-xl font-black leading-tight transition-colors truncate", theme === 'dark' ? "text-slate-100" : "text-slate-800")}>
+              <h3 className={cn("text-base sm:text-xl font-black leading-tight transition-colors truncate", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
                 {lang === 'th' ? 'ตารางสอน' : 'Schedule'}
               </h3>
               {!scheduleData && (
@@ -6312,12 +6312,12 @@ export default function ScheduleViewer({
               className={cn(
                 "w-8 h-8 sm:w-10 sm:h-10 rounded-full transition-all flex items-center justify-center cursor-pointer active:scale-95 shadow-sm border shrink-0",
                 theme === 'dark'
-                  ? "bg-purple-950/50 text-purple-300 border-purple-800/40 hover:bg-purple-900/45"
-                  : "bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100"
+                  ? "bg-pink-950/50 text-pink-300 border-pink-800/40 hover:bg-pink-900/45"
+                  : "bg-pink-50 text-pink-700 border-pink-200 hover:bg-pink-100"
               )}
               title={lang === 'th' ? (isToolbarExpanded ? 'ย่อแถบเครื่องมือ' : 'ขยายแถบเครื่องมือ') : (isToolbarExpanded ? 'Collapse toolbar' : 'Expand toolbar')}
             >
-              {isToolbarExpanded ? <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-400" /> : <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-500" />}
+              {isToolbarExpanded ? <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-pink-500" /> : <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-pink-600" />}
             </button>
           )}
 

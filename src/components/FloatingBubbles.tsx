@@ -36,30 +36,31 @@ export default function FloatingBubbles({ theme }: FloatingBubblesProps) {
 
     const colors = {
       dark: {
-        purple: 'rgba(168, 85, 247, ', // purple-500
-        pink: 'rgba(236, 72, 153, ',   // pink-500
-        teal: 'rgba(20, 184, 166, ',   // teal-500
+        purple: 'rgba(164, 134, 234, ', // Soft Lavender
+        pink: 'rgba(218, 134, 176, ',   // Muted Sakura Blush
+        teal: 'rgba(105, 179, 226, ',   // Soft Powder Sky
       },
       light: {
-        purple: 'rgba(147, 51, 234, ', // purple-600
-        pink: 'rgba(219, 39, 119, ',   // pink-600
-        teal: 'rgba(13, 148, 136, ',   // teal-600
+        purple: 'rgba(135, 102, 216, ', // Soft Lavender
+        pink: 'rgba(201, 118, 160, ',   // Soft Dusty Blush
+        teal: 'rgba(88, 162, 198, ',    // Soft Powder Sky
       },
     };
 
     function createBubble(isInitial = false): Bubble {
       const radius = Math.random() * 110 + 90; // 90px to 200px (large, calm)
-      const colorsPool: Array<'purple' | 'pink' | 'teal'> = ['purple', 'pink', 'teal'];
+      // 60% Soft Lavender, 20% Soft Dusty Blush, 20% Soft Powder Sky
+      const colorsPool: Array<'purple' | 'pink' | 'teal'> = ['purple', 'purple', 'purple', 'pink', 'teal'];
       const colorType = colorsPool[Math.floor(Math.random() * colorsPool.length)];
 
       return {
         x: Math.random() * width,
         y: isInitial ? Math.random() * height : height + radius * 2,
         radius,
-        speedX: (Math.random() - 0.5) * 0.15, // extremely slow drift
-        speedY: -(Math.random() * 0.18 + 0.08), // smooth, unhurried rise
-        alpha: isInitial ? Math.random() * 0.05 : 0, // fade in gently if created new
-        targetAlpha: Math.random() * 0.06 + 0.04, // 4% to 10% opacity: soft, uncluttered
+        speedX: (Math.random() - 0.5) * 0.14, // extremely slow drift
+        speedY: -(Math.random() * 0.16 + 0.07), // smooth, unhurried rise
+        alpha: isInitial ? Math.random() * 0.04 : 0, // fade in gently if created new
+        targetAlpha: Math.random() * 0.045 + 0.03, // 3% to 7.5% opacity: serene & non-distracting
         colorType,
       };
     }

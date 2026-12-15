@@ -146,12 +146,49 @@ export function sortAndFormatClasses(classes: string[], th: boolean): string[] {
   return [...parsed.map((p) => p.label), ...other];
 }
 
+export type AcademicChecklistStatus = 'pending' | 'revision' | 'submitted' | 'approved';
+export type AcademicDeliverableKey = 'syllabus' | 'lessonPlan' | 'midtermExam' | 'finalExam' | 'grades' | 'teachingLog';
+
+export interface AcademicChecklistData {
+  syllabus: AcademicChecklistStatus;
+  lessonPlan: AcademicChecklistStatus;
+  midtermExam: AcademicChecklistStatus;
+  finalExam: AcademicChecklistStatus;
+  grades: AcademicChecklistStatus;
+  teachingLog: AcademicChecklistStatus;
+  notes?: string;
+}
+
+export const ACADEMIC_DELIVERABLES: { key: AcademicDeliverableKey; th: string; en: string }[] = [
+  { key: 'syllabus', th: 'โครงสร้างรายวิชา', en: 'Course Syllabus' },
+  { key: 'lessonPlan', th: 'แผนการสอน', en: 'Lesson Plans' },
+  { key: 'midtermExam', th: 'ข้อสอบกลางภาค', en: 'Midterm Exam' },
+  { key: 'finalExam', th: 'ข้อสอบปลายภาค', en: 'Final Exam' },
+  { key: 'grades', th: 'ส่งเกรด/คะแนน', en: 'Grade Sheet' },
+  { key: 'teachingLog', th: 'บันทึกหลังสอน', en: 'Teaching Log' },
+];
+
+export function academicStatusMeta(st: AcademicChecklistStatus, th: boolean) {
+  if (st === 'approved') {
+    return { label: th ? 'ตรวจแล้ว' : 'Approved', bg: '#E6F8F1', border: '#BDEBD9', text: '#1E6E54', dot: '#28A97C' };
+  }
+  if (st === 'submitted') {
+    return { label: th ? 'ส่งแล้ว' : 'Submitted', bg: '#E8F4FE', border: '#C7E2FA', text: '#255E9E', dot: '#4A93E6' };
+  }
+  if (st === 'revision') {
+    return { label: th ? 'รอแก้ไข' : 'Revision', bg: '#FEF3C7', border: '#F6DC93', text: '#B45309', dot: '#D98A1A' };
+  }
+  return { label: th ? 'ยังไม่ส่ง' : 'Pending', bg: '#F1F5F9', border: '#E2E8F0', text: '#64748B', dot: '#94A3B8' };
+}
+
 export interface BuildStyledReportOptions {
   template: ReportTemplateId;
   lang: string;
   semesterLabel: string;
   issued: string;
   includeComments: boolean;
+  includeChecklist?: boolean;
+  checklist?: AcademicChecklistData | null;
   lowTeacherN: number;
   lowStudentN: number;
   ratingLevel: (avg: number | null) => number;
@@ -162,52 +199,52 @@ export interface BuildStyledReportOptions {
 
 const fmt = (n: number | null) => (n === null ? '-' : n.toFixed(2));
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
-const FONT_STACK = '"Sarabun","Noto Sans Thai","Quicksand",system-ui,sans-serif';
+const FONT_STACK = '"Sarabun","Noto Sans Thai",sans-serif';
 
 function makeSvgRing(avg: number | null, label: string, subLabel: string, ringColor: string, trackColor: string, textColor: string): HTMLElement {
-  const wrap = mk('div', 'display:flex;flex-direction:column;align-items:center;justify-content:center;width:82px;flex-shrink:0;');
-  const box = mk('div', 'position:relative;width:68px;height:68px;display:flex;align-items:center;justify-content:center;', undefined, wrap);
+  const wrap = mk('div', 'display:flex;flex-direction:column;align-items:center;justify-content:center;width:86px;flex-shrink:0;');
+  const box = mk('div', 'position:relative;width:70px;height:70px;display:flex;align-items:center;justify-content:center;', undefined, wrap);
   const pct = avg === null ? 0 : Math.max(0, Math.min(1, avg / 5));
-  const r = 28;
+  const r = 29;
   const circ = 2 * Math.PI * r;
   const offset = circ * (1 - pct);
 
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('width', '68');
-  svg.setAttribute('height', '68');
-  svg.setAttribute('viewBox', '0 0 68 68');
+  svg.setAttribute('width', '70');
+  svg.setAttribute('height', '70');
+  svg.setAttribute('viewBox', '0 0 70 70');
   svg.style.position = 'absolute';
   svg.style.inset = '0';
 
   const bgCircle = document.createElementNS(ns, 'circle');
-  bgCircle.setAttribute('cx', '34');
-  bgCircle.setAttribute('cy', '34');
+  bgCircle.setAttribute('cx', '35');
+  bgCircle.setAttribute('cy', '35');
   bgCircle.setAttribute('r', String(r));
   bgCircle.setAttribute('fill', '#ffffff');
   bgCircle.setAttribute('stroke', trackColor);
-  bgCircle.setAttribute('stroke-width', '6');
+  bgCircle.setAttribute('stroke-width', '5.5');
   svg.appendChild(bgCircle);
 
   const fgCircle = document.createElementNS(ns, 'circle');
-  fgCircle.setAttribute('cx', '34');
-  fgCircle.setAttribute('cy', '34');
+  fgCircle.setAttribute('cx', '35');
+  fgCircle.setAttribute('cy', '35');
   fgCircle.setAttribute('r', String(r));
   fgCircle.setAttribute('fill', 'none');
   fgCircle.setAttribute('stroke', ringColor);
-  fgCircle.setAttribute('stroke-width', '6');
+  fgCircle.setAttribute('stroke-width', '5.5');
   fgCircle.setAttribute('stroke-linecap', 'round');
   fgCircle.setAttribute('stroke-dasharray', circ.toFixed(2));
   fgCircle.setAttribute('stroke-dashoffset', offset.toFixed(2));
-  fgCircle.setAttribute('transform', 'rotate(-90 34 34)');
+  fgCircle.setAttribute('transform', 'rotate(-90 35 35)');
   svg.appendChild(fgCircle);
 
   box.appendChild(svg);
 
-  const inner = mk('div', 'position:relative;z-index:1;text-align:center;line-height:1.1;', undefined, box);
-  mk('div', `font-size:15px;font-weight:800;color:${textColor};font-variant-numeric:tabular-nums;`, fmt(avg), inner);
-  mk('div', 'font-size:8.5px;font-weight:700;color:#78716c;margin-top:1px;', label, inner);
-  mk('div', 'font-size:8.5px;font-weight:600;color:#78716c;margin-top:3px;text-align:center;white-space:nowrap;', subLabel, wrap);
+  const inner = mk('div', 'position:relative;z-index:1;text-align:center;line-height:1.2;padding-bottom:3px;', undefined, box);
+  mk('div', `font-size:15px;font-weight:700;color:${textColor};font-variant-numeric:tabular-nums;`, fmt(avg), inner);
+  mk('div', 'font-size:9px;font-weight:600;color:#6B6385;margin-top:1px;', label, inner);
+  mk('div', 'font-size:9px;font-weight:600;color:#6B6385;margin-top:4px;line-height:1.3;text-align:center;white-space:nowrap;', subLabel, wrap);
   return wrap;
 }
 
@@ -272,9 +309,9 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
   );
   const hl = mk('div', 'min-width:0;', undefined, head);
   mk('div', 'font-size:11.5px;font-weight:700;color:#7C5CCF;letter-spacing:0.2px;', T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'), hl);
-  mk('div', 'font-size:24px;font-weight:800;line-height:1.2;color:#281F44;margin-top:2px;', r.name, hl);
+  mk('div', 'font-size:24px;font-weight:700;line-height:1.2;color:#281F44;margin-top:2px;', r.name, hl);
   const hr = mk('div', 'text-align:right;font-size:11px;color:#5B527A;line-height:1.55;flex-shrink:0;', undefined, head);
-  mk('div', 'font-weight:800;color:#4C3B80;', o.semesterLabel, hr);
+  mk('div', 'font-weight:700;color:#4C3B80;', o.semesterLabel, hr);
   mk('div', '', T('วันที่ออกรายงาน ', 'Issued ') + o.issued, hr);
 
   // 3 Soft Pastel KPI Bento Tiles
@@ -282,7 +319,7 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
   const makeTile = (title: string, big: string, sub: string, bg: string, border: string, titleColor: string) => {
     const e = mk('div', `flex:1;background:${bg};border:1px solid ${border};border-radius:16px;padding:13px 16px;`, undefined, tiles);
     mk('div', `font-size:11px;font-weight:700;color:${titleColor};`, title, e);
-    mk('div', 'font-size:23px;font-weight:800;line-height:1.22;color:#1F2438;margin-top:3px;font-variant-numeric:tabular-nums;', big, e);
+    mk('div', 'font-size:23px;font-weight:700;line-height:1.22;color:#1F2438;margin-top:3px;font-variant-numeric:tabular-nums;', big, e);
     mk('div', 'font-size:11px;font-weight:600;color:#475569;margin-top:2px;', sub, e);
   };
   makeTile(
@@ -317,7 +354,7 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
 
   // Left Top: Teaching observation criteria card
   const obsCard = mk('div', 'border:1px solid #E8E3F3;border-radius:16px;padding:13px 15px;background:#FFFFFF;', undefined, leftCol);
-  mk('div', 'font-size:13px;font-weight:800;color:#2D2545;margin-bottom:9px;', T('ผลการสังเกตการสอน (รายด้าน)', 'Teaching observation by criterion') + star(tLow), obsCard);
+  mk('div', 'font-size:13px;font-weight:700;color:#2D2545;margin-bottom:9px;', T('ผลการสังเกตการสอน (รายด้าน)', 'Teaching observation by criterion') + star(tLow), obsCard);
   if (!r.teacher.n) {
     mk('div', 'font-size:11.5px;color:#94A3B8;', T('ยังไม่มีข้อมูล', 'No data yet'), obsCard);
   } else {
@@ -325,7 +362,7 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
       const item = mk('div', 'margin-bottom:8px;', undefined, obsCard);
       const top = mk('div', 'display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-bottom:3px;', undefined, item);
       mk('div', 'font-size:11px;font-weight:600;color:#334155;line-height:1.25;', cut(o.critName(c.name, th), 48), top);
-      mk('div', 'font-size:10.5px;font-weight:800;color:#2D2545;white-space:nowrap;font-variant-numeric:tabular-nums;', `${fmt(c.avg)}${star(tLow)} · ${o.ratingLabel(c.avg, o.lang)}`, top);
+      mk('div', 'font-size:10.5px;font-weight:700;color:#2D2545;white-space:nowrap;font-variant-numeric:tabular-nums;', `${fmt(c.avg)}${star(tLow)} · ${o.ratingLabel(c.avg, o.lang)}`, top);
       const track = mk('div', 'height:7px;background:#F1F5F9;border-radius:999px;overflow:hidden;', undefined, item);
       mk('div', `height:7px;border-radius:999px;background:${barCol(c.avg)};width:${c.avg === null ? 0 : Math.round((c.avg / 5) * 100)}%;`, undefined, track);
     });
@@ -333,14 +370,14 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
 
   // Left Bottom: Subjects & Classes soft lilac bento card
   const subCard = mk('div', 'flex:1;background:#F6F3FE;border:1px solid #E7DFFA;border-radius:16px;padding:13px 15px;', undefined, leftCol);
-  mk('div', 'font-size:13px;font-weight:800;color:#4C3B80;margin-bottom:7px;', T('วิชาและห้องที่สอน', 'Subjects and classes'), subCard);
+  mk('div', 'font-size:13px;font-weight:700;color:#4C3B80;margin-bottom:7px;', T('วิชาและห้องที่สอน', 'Subjects and classes'), subCard);
   if (r.schedule && (r.schedule.subjects.length || r.schedule.classes.length)) {
     if (r.schedule.subjects.length) {
-      mk('div', 'font-size:10px;font-weight:800;color:#7C5CCF;margin-bottom:2px;', T('รายวิชาที่รับผิดชอบ', 'Subjects'), subCard);
+      mk('div', 'font-size:10px;font-weight:700;color:#7C5CCF;margin-bottom:2px;', T('รายวิชาที่รับผิดชอบ', 'Subjects'), subCard);
       mk('div', 'font-size:11.5px;font-weight:600;color:#334155;line-height:1.4;margin-bottom:8px;', cut(r.schedule.subjects.join(', '), 120), subCard);
     }
     if (r.schedule.classes.length) {
-      mk('div', 'font-size:10px;font-weight:800;color:#7C5CCF;margin-bottom:2px;', T('ห้องเรียนที่สอน', 'Classes'), subCard);
+      mk('div', 'font-size:10px;font-weight:700;color:#7C5CCF;margin-bottom:2px;', T('ห้องเรียนที่สอน', 'Classes'), subCard);
       mk('div', 'font-size:11px;font-weight:500;color:#475569;line-height:1.5;', cut(sortAndFormatClasses(r.schedule.classes, th).join(', '), 220), subCard);
     }
   } else {
@@ -349,7 +386,7 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
 
   // Right: Student feedback criteria card (compact 13 bars)
   const stuCard = mk('div', 'flex:1;border:1px solid #E8E3F3;border-radius:16px;padding:13px 15px;background:#FFFFFF;', undefined, rightCol);
-  mk('div', 'font-size:13px;font-weight:800;color:#2D2545;margin-bottom:8px;', T('ผลจากผู้เรียน (รายด้าน)', 'Student feedback by criterion') + star(sLow), stuCard);
+  mk('div', 'font-size:13px;font-weight:700;color:#2D2545;margin-bottom:8px;', T('ผลจากผู้เรียน (รายด้าน)', 'Student feedback by criterion') + star(sLow), stuCard);
   if (!r.student.n) {
     mk('div', 'font-size:11.5px;color:#94A3B8;', T('ยังไม่มีข้อมูล', 'No data yet'), stuCard);
   } else {
@@ -357,7 +394,7 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
       const item = mk('div', 'margin-bottom:6px;', undefined, stuCard);
       const top = mk('div', 'display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-bottom:2.5px;', undefined, item);
       mk('div', 'font-size:10.5px;font-weight:600;color:#334155;line-height:1.2;', cut(o.critName(c.name, th), 48), top);
-      mk('div', 'font-size:10px;font-weight:800;color:#2D2545;white-space:nowrap;font-variant-numeric:tabular-nums;', `${fmt(c.avg)}${star(sLow)} · ${o.ratingLabel(c.avg, o.lang)}`, top);
+      mk('div', 'font-size:10px;font-weight:700;color:#2D2545;white-space:nowrap;font-variant-numeric:tabular-nums;', `${fmt(c.avg)}${star(sLow)} · ${o.ratingLabel(c.avg, o.lang)}`, top);
       const track = mk('div', 'height:6px;background:#F1F5F9;border-radius:999px;overflow:hidden;', undefined, item);
       mk('div', `height:6px;border-radius:999px;background:${barCol(c.avg)};width:${c.avg === null ? 0 : Math.round((c.avg / 5) * 100)}%;`, undefined, track);
     });
@@ -368,7 +405,7 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
     const cWrap = mk('div', 'display:flex;gap:12px;', undefined, page);
     const makeCol = (title: string, items: CommentItem[], bg: string, border: string, dateColor: string) => {
       const box = mk('div', `flex:1;min-width:0;background:${bg};border:1px solid ${border};border-radius:16px;padding:11px 14px;`, undefined, cWrap);
-      mk('div', 'font-size:12.5px;font-weight:800;color:#2D2545;margin-bottom:7px;', title, box);
+      mk('div', 'font-size:12.5px;font-weight:700;color:#2D2545;margin-bottom:7px;', title, box);
       if (!items.length) {
         mk('div', 'font-size:11px;color:#94A3B8;', T('ไม่มีความเห็น', 'No comments'), box);
       } else {
@@ -379,7 +416,7 @@ function buildLavenderBento(r: TeacherReport, o: BuildStyledReportOptions): HTML
             undefined,
             box
           );
-          if (it.date) mk('div', `font-size:9.5px;font-weight:800;color:${dateColor};margin-bottom:1px;`, it.date, row);
+          if (it.date) mk('div', `font-size:9.5px;font-weight:700;color:${dateColor};margin-bottom:1px;`, it.date, row);
           mk('div', 'word-break:break-word;', cut(it.text, 125), row);
         });
       }
@@ -414,9 +451,9 @@ function buildPeachSage(r: TeacherReport, o: BuildStyledReportOptions): HTMLElem
   const head = mk('div', 'display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:11px;border-bottom:2px solid #9ECDB8;margin-bottom:16px;', undefined, page);
   const hl = mk('div', '', undefined, head);
   mk('div', 'font-size:11.5px;font-weight:700;color:#C97659;letter-spacing:0.3px;', T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'), hl);
-  mk('div', 'font-size:25px;font-weight:800;line-height:1.2;color:#332A26;margin-top:2px;', r.name, hl);
+  mk('div', 'font-size:25px;font-weight:700;line-height:1.2;color:#332A26;margin-top:2px;', r.name, hl);
   const hr = mk('div', 'text-align:right;font-size:11px;color:#6E625B;line-height:1.5;', undefined, head);
-  mk('div', 'font-weight:800;color:#4A3F39;', o.semesterLabel, hr);
+  mk('div', 'font-weight:700;color:#4A3F39;', o.semesterLabel, hr);
   mk('div', '', T('วันที่ออกรายงาน ', 'Issued ') + o.issued, hr);
 
   // Main Asymmetric Split: Left Sidebar (216px) + Right Criteria (flex:1)
@@ -427,7 +464,7 @@ function buildPeachSage(r: TeacherReport, o: BuildStyledReportOptions): HTMLElem
   const sideCard = (title: string, big: string, sub: string, bg: string, border: string, labelCol: string) => {
     const c = mk('div', `background:${bg};border:1px solid ${border};border-radius:16px;padding:13px 15px;`, undefined, side);
     mk('div', `font-size:11px;font-weight:700;color:${labelCol};`, title, c);
-    mk('div', 'font-size:23px;font-weight:800;line-height:1.22;color:#332A26;margin-top:3px;font-variant-numeric:tabular-nums;', big, c);
+    mk('div', 'font-size:23px;font-weight:700;line-height:1.22;color:#332A26;margin-top:3px;font-variant-numeric:tabular-nums;', big, c);
     mk('div', 'font-size:11px;font-weight:600;color:#5E524B;margin-top:2px;', sub, c);
   };
   sideCard(
@@ -457,14 +494,14 @@ function buildPeachSage(r: TeacherReport, o: BuildStyledReportOptions): HTMLElem
 
   // Subjects & Classes inside left sidebar
   const subBox = mk('div', 'background:#FAF6EE;border:1px solid #EAE0CF;border-radius:16px;padding:12px 14px;', undefined, side);
-  mk('div', 'font-size:12px;font-weight:800;color:#3B322E;margin-bottom:6px;', T('วิชาและห้องที่สอน', 'Subjects & classes'), subBox);
+  mk('div', 'font-size:12px;font-weight:700;color:#3B322E;margin-bottom:6px;', T('วิชาและห้องที่สอน', 'Subjects & classes'), subBox);
   if (r.schedule && (r.schedule.subjects.length || r.schedule.classes.length)) {
     if (r.schedule.subjects.length) {
-      mk('div', 'font-size:10px;font-weight:800;color:#B26B52;margin-bottom:1px;', T('วิชา', 'Subjects'), subBox);
+      mk('div', 'font-size:10px;font-weight:700;color:#B26B52;margin-bottom:1px;', T('วิชา', 'Subjects'), subBox);
       mk('div', 'font-size:11px;font-weight:600;color:#4A3F39;line-height:1.4;margin-bottom:7px;', cut(r.schedule.subjects.join(', '), 100), subBox);
     }
     if (r.schedule.classes.length) {
-      mk('div', 'font-size:10px;font-weight:800;color:#478267;margin-bottom:1px;', T('ชั้นเรียน', 'Classes'), subBox);
+      mk('div', 'font-size:10px;font-weight:700;color:#478267;margin-bottom:1px;', T('ชั้นเรียน', 'Classes'), subBox);
       mk('div', 'font-size:10.5px;color:#5E524B;line-height:1.45;', cut(sortAndFormatClasses(r.schedule.classes, th).join(', '), 200), subBox);
     }
   } else {
@@ -474,7 +511,7 @@ function buildPeachSage(r: TeacherReport, o: BuildStyledReportOptions): HTMLElem
   // Right Column: Stacked Criteria Lists with warm hairlines
   const renderSection = (title: string, stats: SourceStats, low: boolean, mb: number) => {
     const sec = mk('div', `margin-bottom:${mb}px;`, undefined, content);
-    mk('div', 'font-size:13.5px;font-weight:800;color:#332A26;margin-bottom:7px;', title + star(low), sec);
+    mk('div', 'font-size:13.5px;font-weight:700;color:#332A26;margin-bottom:7px;', title + star(low), sec);
     if (!stats.n) {
       mk('div', 'font-size:11.5px;color:#9A8E86;', T('ยังไม่มีข้อมูล', 'No data yet'), sec);
       return;
@@ -484,7 +521,7 @@ function buildPeachSage(r: TeacherReport, o: BuildStyledReportOptions): HTMLElem
       mk('div', 'width:210px;font-size:11px;font-weight:500;color:#433833;line-height:1.25;flex-shrink:0;', cut(o.critName(c.name, th), 44), row);
       const track = mk('div', 'flex:1;height:8px;background:#F1E9DF;border-radius:999px;overflow:hidden;', undefined, row);
       mk('div', `height:8px;border-radius:999px;background:${barCol(c.avg)};width:${c.avg === null ? 0 : Math.round((c.avg / 5) * 100)}%;`, undefined, track);
-      mk('div', 'width:38px;text-align:right;font-size:11px;font-weight:800;color:#332A26;font-variant-numeric:tabular-nums;', fmt(c.avg) + star(low), row);
+      mk('div', 'width:38px;text-align:right;font-size:11px;font-weight:700;color:#332A26;font-variant-numeric:tabular-nums;', fmt(c.avg) + star(low), row);
       mk('div', 'width:76px;font-size:10px;font-weight:600;color:#786B63;', o.ratingLabel(c.avg, o.lang), row);
     });
   };
@@ -496,7 +533,7 @@ function buildPeachSage(r: TeacherReport, o: BuildStyledReportOptions): HTMLElem
     const cWrap = mk('div', 'display:flex;gap:14px;', undefined, page);
     const makeCol = (title: string, items: CommentItem[]) => {
       const box = mk('div', 'flex:1;min-width:0;background:#F9F4EA;border:1px solid #EAE0CF;border-radius:15px;padding:11px 14px;', undefined, cWrap);
-      mk('div', 'font-size:12.5px;font-weight:800;color:#332A26;margin-bottom:7px;', title, box);
+      mk('div', 'font-size:12.5px;font-weight:700;color:#332A26;margin-bottom:7px;', title, box);
       if (!items.length) {
         mk('div', 'font-size:11px;color:#9A8E86;', T('ไม่มีความเห็น', 'No comments'), box);
       } else {
@@ -507,7 +544,7 @@ function buildPeachSage(r: TeacherReport, o: BuildStyledReportOptions): HTMLElem
             undefined,
             box
           );
-          if (it.date) mk('div', 'font-size:9.5px;font-weight:800;color:#C97659;margin-bottom:1px;', it.date, row);
+          if (it.date) mk('div', 'font-size:9.5px;font-weight:700;color:#C97659;margin-bottom:1px;', it.date, row);
           mk('div', 'word-break:break-word;', cut(it.text, 130), row);
         });
       }
@@ -547,7 +584,7 @@ function buildSkyMint(r: TeacherReport, o: BuildStyledReportOptions): HTMLElemen
   const head = mk('div', 'display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:14px;', undefined, inner);
   const hl = mk('div', '', undefined, head);
   mk('div', 'font-size:11.5px;font-weight:700;color:#4B83D8;letter-spacing:0.25px;', T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'), hl);
-  mk('div', 'font-size:25px;font-weight:800;line-height:1.18;color:#1E293B;margin-top:2px;', r.name, hl);
+  mk('div', 'font-size:25px;font-weight:700;line-height:1.18;color:#1E293B;margin-top:2px;', r.name, hl);
   mk('div', 'text-align:right;font-size:11px;font-weight:600;color:#64748B;', `${o.semesterLabel} · ${T('ออกรายงาน ', 'Issued ')}${o.issued}`, head);
 
   // Unified Horizontal Pastel Sky KPI Ribbon
@@ -564,7 +601,7 @@ function buildSkyMint(r: TeacherReport, o: BuildStyledReportOptions): HTMLElemen
       undefined,
       ribbon
     );
-    mk('div', 'font-size:23px;font-weight:800;line-height:1.15;color:#1E293B;font-variant-numeric:tabular-nums;', big, s);
+    mk('div', 'font-size:23px;font-weight:700;line-height:1.15;color:#1E293B;font-variant-numeric:tabular-nums;', big, s);
     mk('div', 'font-size:11.5px;font-weight:700;color:#334155;margin-top:2px;', title, s);
     mk('div', 'font-size:10.5px;font-weight:600;color:#64748B;margin-top:1px;', sub, s);
   };
@@ -590,7 +627,7 @@ function buildSkyMint(r: TeacherReport, o: BuildStyledReportOptions): HTMLElemen
   // Full-width Clean Zebra Criteria Lists
   const renderTable = (title: string, stats: SourceStats, low: boolean, mb: number) => {
     const sec = mk('div', `margin-bottom:${mb}px;`, undefined, inner);
-    mk('div', 'font-size:13px;font-weight:800;color:#1E293B;margin-bottom:5px;', title + star(low), sec);
+    mk('div', 'font-size:13px;font-weight:700;color:#1E293B;margin-bottom:5px;', title + star(low), sec);
     if (!stats.n) {
       mk('div', 'font-size:11.5px;color:#94A3B8;padding:4px 0;', T('ยังไม่มีข้อมูล', 'No data yet'), sec);
       return;
@@ -605,7 +642,7 @@ function buildSkyMint(r: TeacherReport, o: BuildStyledReportOptions): HTMLElemen
       mk('div', 'width:290px;font-size:11.2px;font-weight:500;color:#334155;line-height:1.28;flex-shrink:0;', cut(o.critName(c.name, th), 64), row);
       const track = mk('div', 'flex:1;height:8px;background:#E6EFF7;border-radius:999px;overflow:hidden;', undefined, row);
       mk('div', `height:8px;border-radius:999px;background:${barCol(c.avg)};width:${c.avg === null ? 0 : Math.round((c.avg / 5) * 100)}%;`, undefined, track);
-      mk('div', 'width:42px;text-align:right;font-size:11.2px;font-weight:800;color:#1E293B;font-variant-numeric:tabular-nums;', fmt(c.avg) + star(low), row);
+      mk('div', 'width:42px;text-align:right;font-size:11.2px;font-weight:700;color:#1E293B;font-variant-numeric:tabular-nums;', fmt(c.avg) + star(low), row);
       mk('div', 'width:86px;font-size:10.5px;font-weight:600;color:#64748B;', o.ratingLabel(c.avg, o.lang), row);
     });
   };
@@ -620,7 +657,7 @@ function buildSkyMint(r: TeacherReport, o: BuildStyledReportOptions): HTMLElemen
       undefined,
       inner
     );
-    mk('div', 'font-size:12px;font-weight:800;color:#7C5D18;margin-bottom:2px;', T('วิชาและห้องที่สอน', 'Subjects & Classes'), strip);
+    mk('div', 'font-size:12px;font-weight:700;color:#7C5D18;margin-bottom:2px;', T('วิชาและห้องที่สอน', 'Subjects & Classes'), strip);
     if (r.schedule.subjects.length) mk('div', '', `${T('วิชา: ', 'Subjects: ')}${cut(r.schedule.subjects.join(', '), 150)}`, strip);
     if (r.schedule.classes.length) mk('div', '', `${T('ชั้นเรียน: ', 'Classes: ')}${cut(sortAndFormatClasses(r.schedule.classes, th).join(', '), 220)}`, strip);
   }
@@ -630,7 +667,7 @@ function buildSkyMint(r: TeacherReport, o: BuildStyledReportOptions): HTMLElemen
     const cWrap = mk('div', 'display:flex;gap:12px;', undefined, inner);
     const makeCol = (title: string, items: CommentItem[], bg: string, border: string, dateColor: string) => {
       const col = mk('div', 'flex:1;min-width:0;', undefined, cWrap);
-      mk('div', 'font-size:12.5px;font-weight:800;color:#1E293B;margin-bottom:5px;', title, col);
+      mk('div', 'font-size:12.5px;font-weight:700;color:#1E293B;margin-bottom:5px;', title, col);
       const box = mk('div', `background:${bg};border:1px solid ${border};border-radius:14px;padding:10px 13px;`, undefined, col);
       if (!items.length) {
         mk('div', 'font-size:11px;color:#94A3B8;', T('ไม่มีความเห็น', 'No comments'), box);
@@ -642,7 +679,7 @@ function buildSkyMint(r: TeacherReport, o: BuildStyledReportOptions): HTMLElemen
             undefined,
             box
           );
-          if (it.date) mk('div', `font-size:9.5px;font-weight:800;color:${dateColor};margin-bottom:1px;`, it.date, row);
+          if (it.date) mk('div', `font-size:9.5px;font-weight:700;color:${dateColor};margin-bottom:1px;`, it.date, row);
           mk('div', 'word-break:break-word;', cut(it.text, 130), row);
         });
       }
@@ -682,7 +719,7 @@ function buildBlushOat(r: TeacherReport, o: BuildStyledReportOptions): HTMLEleme
   );
   const hl = mk('div', 'min-width:0;flex:1;', undefined, head);
   mk('div', 'font-size:11.5px;font-weight:700;color:#B95D7E;letter-spacing:0.25px;', T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'), hl);
-  mk('div', 'font-size:24px;font-weight:800;line-height:1.18;color:#312832;margin-top:2px;', r.name, hl);
+  mk('div', 'font-size:24px;font-weight:700;line-height:1.18;color:#312832;margin-top:2px;', r.name, hl);
   mk('div', 'font-size:11px;font-weight:600;color:#6E5F68;margin-top:4px;', `${o.semesterLabel} · ${T('ออกรายงาน ', 'Issued ')}${o.issued}`, hl);
 
   const rings = mk('div', 'display:flex;align-items:center;gap:12px;flex-shrink:0;', undefined, head);
@@ -715,10 +752,10 @@ function buildBlushOat(r: TeacherReport, o: BuildStyledReportOptions): HTMLEleme
     page
   );
   const oatL = mk('div', 'width:195px;flex-shrink:0;', undefined, oatBar);
-  mk('div', 'font-size:10px;font-weight:800;color:#8D7557;', T('ภาระงานสอน', 'Teaching Load'), oatL);
+  mk('div', 'font-size:10px;font-weight:700;color:#8D7557;', T('ภาระงานสอน', 'Teaching Load'), oatL);
   mk(
     'div',
-    'font-size:15px;font-weight:800;color:#352F36;margin-top:1px;font-variant-numeric:tabular-nums;',
+    'font-size:15px;font-weight:700;color:#352F36;margin-top:1px;font-variant-numeric:tabular-nums;',
     r.schedule ? `${r.schedule.periods}${T(' คาบ/สัปดาห์', ' periods/wk')}` : '-',
     oatL
   );
@@ -735,7 +772,7 @@ function buildBlushOat(r: TeacherReport, o: BuildStyledReportOptions): HTMLEleme
   // Framed Criteria Card Helper
   const makeCard = (title: string, stats: SourceStats, low: boolean, headBg: string, headText: string, mb: number) => {
     const card = mk('div', `border:1px solid #EBE3D6;border-radius:14px;overflow:hidden;background:#FFFFFF;margin-bottom:${mb}px;`, undefined, page);
-    mk('div', `background:${headBg};color:${headText};font-size:12.5px;font-weight:800;padding:7px 14px;`, title + star(low), card);
+    mk('div', `background:${headBg};color:${headText};font-size:12.5px;font-weight:700;padding:7px 14px;`, title + star(low), card);
     const body = mk('div', 'padding:8px 14px 9px;', undefined, card);
     if (!stats.n) {
       mk('div', 'font-size:11px;color:#948980;', T('ยังไม่มีข้อมูล', 'No data yet'), body);
@@ -746,7 +783,7 @@ function buildBlushOat(r: TeacherReport, o: BuildStyledReportOptions): HTMLEleme
       mk('div', 'width:280px;font-size:11px;font-weight:500;color:#3F3740;line-height:1.25;flex-shrink:0;', cut(o.critName(c.name, th), 62), row);
       const track = mk('div', 'flex:1;height:8px;background:#F4EFE7;border-radius:999px;overflow:hidden;', undefined, row);
       mk('div', `height:8px;border-radius:999px;background:${barCol(c.avg)};width:${c.avg === null ? 0 : Math.round((c.avg / 5) * 100)}%;`, undefined, track);
-      mk('div', 'width:40px;text-align:right;font-size:11px;font-weight:800;color:#312832;font-variant-numeric:tabular-nums;', fmt(c.avg) + star(low), row);
+      mk('div', 'width:40px;text-align:right;font-size:11px;font-weight:700;color:#312832;font-variant-numeric:tabular-nums;', fmt(c.avg) + star(low), row);
       mk('div', 'width:82px;font-size:10px;font-weight:600;color:#786E74;', o.ratingLabel(c.avg, o.lang), row);
     });
   };
@@ -759,7 +796,7 @@ function buildBlushOat(r: TeacherReport, o: BuildStyledReportOptions): HTMLEleme
     const cWrap = mk('div', 'display:flex;gap:12px;', undefined, page);
     const makeCommentBox = (title: string, items: CommentItem[], headBg: string, bodyBg: string, border: string, headCol: string, dateCol: string) => {
       const card = mk('div', `flex:1;min-width:0;border:1px solid ${border};border-radius:14px;overflow:hidden;background:${bodyBg};`, undefined, cWrap);
-      mk('div', `background:${headBg};color:${headCol};font-size:12px;font-weight:800;padding:6px 13px;`, title, card);
+      mk('div', `background:${headBg};color:${headCol};font-size:12px;font-weight:700;padding:6px 13px;`, title, card);
       const body = mk('div', 'padding:8px 13px 10px;', undefined, card);
       if (!items.length) {
         mk('div', 'font-size:11px;color:#948980;', T('ไม่มีความเห็น', 'No comments'), body);
@@ -771,7 +808,7 @@ function buildBlushOat(r: TeacherReport, o: BuildStyledReportOptions): HTMLEleme
             undefined,
             body
           );
-          if (it.date) mk('div', `font-size:9.5px;font-weight:800;color:${dateCol};margin-bottom:1px;`, it.date, row);
+          if (it.date) mk('div', `font-size:9.5px;font-weight:700;color:${dateCol};margin-bottom:1px;`, it.date, row);
           mk('div', 'word-break:break-word;', cut(it.text, 125), row);
         });
       }
@@ -805,14 +842,14 @@ function buildLavenderExecutive(r: TeacherReport, o: BuildStyledReportOptions): 
   // Top Soft Lilac Executive Header Band with Dual Sky & Mint Score Rings
   const head = mk(
     'div',
-    'display:flex;justify-content:space-between;align-items:center;gap:14px;background:#F4F0FF;border:1px solid #E7DFFA;border-radius:18px;padding:13px 20px;margin-bottom:10px;',
+    'display:flex;justify-content:space-between;align-items:center;gap:16px;background:#F4F0FF;border:1px solid #E7DFFA;border-radius:18px;padding:14px 20px 16px;margin-bottom:12px;box-sizing:border-box;',
     undefined,
     page
   );
   const hl = mk('div', 'min-width:0;flex:1;', undefined, head);
-  mk('div', 'font-size:11.5px;font-weight:700;color:#7C5CCF;letter-spacing:0.25px;', T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'), hl);
-  mk('div', 'font-size:24px;font-weight:800;line-height:1.18;color:#281F44;margin-top:2px;', r.name, hl);
-  mk('div', 'font-size:11px;font-weight:600;color:#5B527A;margin-top:4px;', `${o.semesterLabel} · ${T('ออกรายงาน ', 'Issued ')}${o.issued}`, hl);
+  mk('div', 'font-size:11.5px;font-weight:700;color:#7C5CCF;line-height:1.4;', T('รายงานผลการปฏิบัติงานครูต่างชาติ', 'Foreign Teacher Performance Report'), hl);
+  mk('div', 'font-size:22px;font-weight:700;line-height:1.32;color:#281F44;margin-top:2px;', r.name, hl);
+  mk('div', 'font-size:11px;font-weight:600;color:#5B527A;line-height:1.45;margin-top:4px;', `${o.semesterLabel} · ${T('ออกรายงาน ', 'Issued ')}${o.issued}`, hl);
 
   const rings = mk('div', 'display:flex;align-items:center;gap:12px;flex-shrink:0;', undefined, head);
   rings.appendChild(
@@ -839,72 +876,143 @@ function buildLavenderExecutive(r: TeacherReport, o: BuildStyledReportOptions): 
   // Soft Lilac-Milk Summary Strip (Teaching Load + Subjects & Sorted Classes M.1 -> M.6)
   const summaryBar = mk(
     'div',
-    'display:flex;align-items:flex-start;gap:16px;background:#F8F6FF;border:1px solid #EAE2FA;border-radius:14px;padding:9px 16px;margin-bottom:11px;',
+    'display:flex;align-items:flex-start;gap:18px;background:#F8F6FF;border:1px solid #EAE2FA;border-radius:14px;padding:10px 16px 12px;margin-bottom:12px;box-sizing:border-box;',
     undefined,
     page
   );
   const sumL = mk('div', 'width:185px;flex-shrink:0;', undefined, summaryBar);
-  mk('div', 'font-size:10px;font-weight:800;color:#7C5CCF;', T('ภาระงานสอน', 'Teaching Load'), sumL);
+  mk('div', 'font-size:10.5px;font-weight:700;color:#7C5CCF;line-height:1.38;', T('ภาระงานสอน', 'Teaching Load'), sumL);
   mk(
     'div',
-    'font-size:15px;font-weight:800;color:#281F44;margin-top:1px;font-variant-numeric:tabular-nums;',
+    'font-size:15px;font-weight:700;color:#281F44;line-height:1.35;margin-top:2px;font-variant-numeric:tabular-nums;',
     r.schedule ? `${r.schedule.periods}${T(' คาบ/สัปดาห์', ' periods/wk')}` : '-',
     sumL
   );
-  mk('div', 'font-size:10.5px;color:#5B527A;', r.schedule ? `${r.schedule.classes.length}${T(' ห้องเรียน', ' classes')}` : T('ไม่พบในตารางสอน', 'Not in schedule'), sumL);
+  mk('div', 'font-size:10.5px;font-weight:500;color:#5B527A;line-height:1.4;margin-top:2px;', r.schedule ? `${r.schedule.classes.length}${T(' ห้องเรียน', ' classes')}` : T('ไม่พบในตารางสอน', 'Not in schedule'), sumL);
 
-  const sumR = mk('div', 'flex:1;min-width:0;border-left:1px solid #E4DBFA;padding-left:16px;font-size:10.8px;line-height:1.45;color:#334155;', undefined, summaryBar);
+  const sumR = mk('div', 'flex:1;min-width:0;border-left:1px solid #E4DBFA;padding-left:16px;font-size:11px;line-height:1.5;color:#334155;', undefined, summaryBar);
   if (r.schedule && (r.schedule.subjects.length || r.schedule.classes.length)) {
     if (r.schedule.subjects.length) mk('div', 'font-weight:700;color:#2D2545;', `${T('วิชา: ', 'Subjects: ')}${cut(r.schedule.subjects.join(', '), 125)}`, sumR);
     if (r.schedule.classes.length) {
       const sortedList = sortAndFormatClasses(r.schedule.classes, th);
-      mk('div', 'color:#524A6E;margin-top:2px;font-variant-numeric:tabular-nums;', `${T('ชั้นเรียน: ', 'Classes: ')}${cut(sortedList.join(', '), 240)}`, sumR);
+      mk('div', 'color:#524A6E;margin-top:4px;font-variant-numeric:tabular-nums;', `${T('ชั้นเรียน: ', 'Classes: ')}${cut(sortedList.join(', '), 240)}`, sumR);
     }
   } else {
     mk('div', 'color:#94A3B8;', T('ไม่พบข้อมูลวิชาและชั้นเรียน', 'No schedule subjects/classes'), sumR);
   }
 
+  const compact = !!(o.includeChecklist && o.includeComments && (r.teacher.comments.length || r.student.comments.length));
+
   // Framed Criteria Card Helper (Style 4 structure + Style 1 pastel sky & mint headers)
   const makeCard = (title: string, stats: SourceStats, low: boolean, headBg: string, headText: string, borderCol: string, mb: number) => {
-    const card = mk('div', `border:1px solid ${borderCol};border-radius:14px;overflow:hidden;background:#FFFFFF;margin-bottom:${mb}px;`, undefined, page);
-    mk('div', `background:${headBg};color:${headText};font-size:12.5px;font-weight:800;padding:7px 14px;`, title + star(low), card);
-    const body = mk('div', 'padding:7px 14px 8px;', undefined, card);
+    const card = mk('div', `border:1px solid ${borderCol};border-radius:14px;overflow:hidden;background:#FFFFFF;margin-bottom:${mb}px;box-sizing:border-box;`, undefined, page);
+    mk(
+      'div',
+      `background:${headBg};color:${headText};font-size:12px;font-weight:700;line-height:1.4;padding:${compact ? '5px 14px 7px' : '6px 14px 9px'};border-bottom:1px solid ${borderCol};`,
+      title + star(low),
+      card
+    );
+    const body = mk('div', `padding:${compact ? '6px 14px 8px' : '9px 14px 11px'};`, undefined, card);
     if (!stats.n) {
-      mk('div', 'font-size:11px;color:#94A3B8;', T('ยังไม่มีข้อมูล', 'No data yet'), body);
+      mk('div', 'font-size:11px;color:#94A3B8;line-height:1.45;padding:2px 0;', T('ยังไม่มีข้อมูล', 'No data yet'), body);
       return;
     }
     stats.criteria.forEach((c) => {
-      const row = mk('div', 'display:flex;align-items:center;gap:10px;padding:2.6px 0;', undefined, body);
-      mk('div', 'width:282px;font-size:11px;font-weight:500;color:#334155;line-height:1.25;flex-shrink:0;', cut(o.critName(c.name, th), 62), row);
-      const track = mk('div', 'flex:1;height:8px;background:#F1F5F9;border-radius:999px;overflow:hidden;', undefined, row);
-      mk('div', `height:8px;border-radius:999px;background:${barCol(c.avg)};width:${c.avg === null ? 0 : Math.round((c.avg / 5) * 100)}%;`, undefined, track);
-      mk('div', 'width:40px;text-align:right;font-size:11px;font-weight:800;color:#281F44;font-variant-numeric:tabular-nums;', fmt(c.avg) + star(low), row);
-      mk('div', 'width:82px;font-size:10px;font-weight:600;color:#64748B;', o.ratingLabel(c.avg, o.lang), row);
+      const row = mk('div', `display:flex;align-items:center;gap:10px;padding:${compact ? '2px 0' : '3px 0'};`, undefined, body);
+      mk('div', `width:282px;font-size:${compact ? '10.5px' : '11px'};font-weight:500;color:#334155;line-height:1.35;flex-shrink:0;`, cut(o.critName(c.name, th), 62), row);
+      const track = mk('div', `flex:1;height:${compact ? '7px' : '8px'};background:#F1F5F9;border-radius:999px;overflow:hidden;`, undefined, row);
+      mk('div', `height:${compact ? '7px' : '8px'};border-radius:999px;background:${barCol(c.avg)};width:${c.avg === null ? 0 : Math.round((c.avg / 5) * 100)}%;`, undefined, track);
+      mk('div', `width:40px;text-align:right;font-size:${compact ? '10.5px' : '11px'};font-weight:700;color:#281F44;line-height:1.35;font-variant-numeric:tabular-nums;`, fmt(c.avg) + star(low), row);
+      mk('div', `width:84px;font-size:${compact ? '9.5px' : '10px'};font-weight:600;color:#64748B;line-height:1.35;`, o.ratingLabel(c.avg, o.lang), row);
     });
   };
 
-  makeCard(T('ผลการสังเกตการสอน (รายด้าน)', 'Teaching observation by criterion'), r.teacher, tLow, '#E8F4FE', '#255E9E', '#DCECF9', 10);
-  makeCard(T('ผลจากผู้เรียน (รายด้าน)', 'Student feedback by criterion'), r.student, sLow, '#E6F8F1', '#1E6E54', '#D3EFE4', 11);
+  makeCard(T('ผลการสังเกตการสอน (รายด้าน)', 'Teaching observation by criterion'), r.teacher, tLow, '#E8F4FE', '#255E9E', '#DCECF9', compact ? 8 : 11);
+  makeCard(T('ผลจากผู้เรียน (รายด้าน)', 'Student feedback by criterion'), r.student, sLow, '#E6F8F1', '#1E6E54', '#D3EFE4', compact ? 8 : 11);
+
+  // Optional Academic Checklist Card (Soft Lavender, roomy 2-line mini-cards, zero text clipping)
+  if (o.includeChecklist) {
+    const chk = o.checklist;
+    const doneCount = ACADEMIC_DELIVERABLES.filter((d) => {
+      const st = chk ? chk[d.key] : 'pending';
+      return st === 'submitted' || st === 'approved';
+    }).length;
+    const revCount = ACADEMIC_DELIVERABLES.filter((d) => (chk ? chk[d.key] : 'pending') === 'revision').length;
+    const pct = Math.round((doneCount / ACADEMIC_DELIVERABLES.length) * 100);
+
+    const card = mk(
+      'div',
+      `border:1px solid #E5DBFA;border-radius:14px;overflow:hidden;background:#FFFFFF;margin-bottom:${compact ? '8px' : '11px'};box-sizing:border-box;`,
+      undefined,
+      page
+    );
+    const cardHead = mk(
+      'div',
+      `display:flex;justify-content:space-between;align-items:center;gap:12px;background:#F3EEFF;color:#5638A8;font-size:12px;font-weight:700;line-height:1.4;padding:${compact ? '5px 14px 7px' : '6px 14px 9px'};border-bottom:1px solid #E5DBFA;`,
+      undefined,
+      card
+    );
+    mk('div', 'line-height:1.4;', T('เช็กลิสต์เอกสารวิชาการ (Academic Checklist)', 'Academic Checklist'), cardHead);
+    const summaryText =
+      T(`ส่งแล้ว ${doneCount}/${ACADEMIC_DELIVERABLES.length} รายการ (${pct}%)`, `${doneCount}/${ACADEMIC_DELIVERABLES.length} Completed (${pct}%)`) +
+      (revCount > 0 ? T(` · รอแก้ไข ${revCount}`, ` · ${revCount} Revision`) : '');
+    mk(
+      'div',
+      'font-size:10.5px;font-weight:700;color:#4C3B80;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums;',
+      summaryText,
+      cardHead
+    );
+
+    const body = mk('div', `padding:${compact ? '7px 12px 9px' : '10px 14px 12px'};`, undefined, card);
+    const grid = mk('div', `display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:${compact ? '6px 8px' : '8px 10px'};`, undefined, body);
+    ACADEMIC_DELIVERABLES.forEach((d) => {
+      const st: AcademicChecklistStatus = chk ? chk[d.key] : 'pending';
+      const meta = academicStatusMeta(st, th);
+      const cell = mk(
+        'div',
+        `display:flex;flex-direction:column;justify-content:center;gap:2px;padding:${compact ? '5px 9px 7px' : '7px 11px 9px'};border-radius:10px;border:1px solid ${meta.border};background:${meta.bg};box-sizing:border-box;`,
+        undefined,
+        grid
+      );
+      mk('div', 'font-size:10.5px;font-weight:700;color:#281F44;line-height:1.38;', th ? d.th : d.en, cell);
+      const stRow = mk('div', 'display:flex;align-items:center;gap:5px;line-height:1.35;', undefined, cell);
+      mk('span', `display:inline-block;width:6px;height:6px;border-radius:999px;background:${meta.dot};flex-shrink:0;margin-top:1px;`, undefined, stRow);
+      mk('span', `font-size:9.5px;font-weight:700;color:${meta.text};line-height:1.35;`, meta.label, stRow);
+    });
+    if (chk?.notes && chk.notes.trim()) {
+      mk(
+        'div',
+        'margin-top:8px;padding-top:6px;border-top:1px dashed #E7DFFA;font-size:10px;color:#524A6E;line-height:1.45;',
+        `${T('หมายเหตุ: ', 'Note: ')}${cut(chk.notes.trim(), 130)}`,
+        body
+      );
+    }
+  }
 
   // Bottom 2 Framed Comment Panels (Style 4 framed cards + Style 1 lilac & sky palette)
   if (o.includeComments && (r.teacher.comments.length || r.student.comments.length)) {
     const cWrap = mk('div', 'display:flex;gap:12px;', undefined, page);
     const makeCommentBox = (title: string, items: CommentItem[], headBg: string, bodyBg: string, border: string, headCol: string, dateCol: string) => {
-      const card = mk('div', `flex:1;min-width:0;border:1px solid ${border};border-radius:14px;overflow:hidden;background:${bodyBg};`, undefined, cWrap);
-      mk('div', `background:${headBg};color:${headCol};font-size:12px;font-weight:800;padding:6px 13px;`, title, card);
-      const body = mk('div', 'padding:8px 13px 10px;', undefined, card);
+      const card = mk('div', `flex:1;min-width:0;border:1px solid ${border};border-radius:14px;overflow:hidden;background:${bodyBg};box-sizing:border-box;`, undefined, cWrap);
+      mk(
+        'div',
+        `background:${headBg};color:${headCol};font-size:11.5px;font-weight:700;line-height:1.4;padding:${compact ? '5px 12px 7px' : '6px 13px 9px'};border-bottom:1px solid ${border};`,
+        title,
+        card
+      );
+      const body = mk('div', `padding:${compact ? '6px 12px 8px' : '8px 13px 10px'};`, undefined, card);
       if (!items.length) {
-        mk('div', 'font-size:11px;color:#94A3B8;', T('ไม่มีความเห็น', 'No comments'), body);
+        mk('div', 'font-size:11px;color:#94A3B8;line-height:1.45;', T('ไม่มีความเห็น', 'No comments'), body);
       } else {
-        items.slice(0, 3).forEach((it, idx) => {
+        items.slice(0, compact ? 2 : 3).forEach((it, idx) => {
           const row = mk(
             'div',
-            `padding-top:${idx > 0 ? '5px' : '0'};margin-top:${idx > 0 ? '5px' : '0'};border-top:${idx > 0 ? `1px solid ${border}` : 'none'};font-size:10.5px;line-height:1.36;color:#334155;`,
+            `padding-top:${idx > 0 ? (compact ? '5px' : '6px') : '0'};margin-top:${idx > 0 ? (compact ? '5px' : '6px') : '0'};border-top:${idx > 0 ? `1px solid ${border}` : 'none'};font-size:${compact ? '10px' : '10.5px'};line-height:1.44;color:#334155;`,
             undefined,
             body
           );
-          if (it.date) mk('div', `font-size:9.5px;font-weight:800;color:${dateCol};margin-bottom:1px;`, it.date, row);
-          mk('div', 'word-break:break-word;', cut(it.text, 125), row);
+          if (it.date) mk('div', `font-size:9.5px;font-weight:700;color:${dateCol};line-height:1.35;margin-bottom:2px;`, it.date, row);
+          mk('div', 'word-break:break-word;', cut(it.text, compact ? 110 : 125), row);
         });
       }
     };

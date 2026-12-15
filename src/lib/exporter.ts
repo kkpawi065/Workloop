@@ -338,7 +338,7 @@ export async function captureElementToCanvas(
   options.windowWidth = opts.windowWidth ?? Math.max(el.scrollWidth, document.documentElement.clientWidth);
   options.windowHeight = Math.max(el.scrollHeight, window.innerHeight);
   // Wait for pictures and fonts so nothing is drawn half-loaded
-  try { await Promise.all(['400','600','700'].map((w) => (document as any).fonts?.load(w + ' 16px "Sarabun"', 'ก้ Abc'))); } catch { /* fonts API not available */ }
+  try { await Promise.all(['400','500','600','700'].map((w) => (document as any).fonts?.load(w + ' 16px "Sarabun"', 'ก้ Abc 0123'))); } catch { /* fonts API not available */ }
   try { await (document as any).fonts?.ready; } catch { /* fonts API not available */ }
   await Promise.all(
     Array.from(el.querySelectorAll('img')).map((im) =>
@@ -442,7 +442,7 @@ export async function renderTimetableToCanvas(
     root.id = EXPORT_ROOT_ID;
     root.style.width = Math.max(1100, 150 + Math.max(periods.length, 1) * 170) + 'px';
 
-    mk('div', 'font-size:26px;font-weight:800;margin-bottom:4px;', opts.title, root);
+    mk('div', 'font-size:26px;font-weight:700;margin-bottom:4px;', opts.title, root);
     if (opts.subtitle) mk('div', 'font-size:14px;color:#475569;margin-bottom:16px;', opts.subtitle, root);
 
     const table = mk('table', 'width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;', undefined, root);
@@ -450,14 +450,14 @@ export async function renderTimetableToCanvas(
     mk('th', 'width:110px;padding:10px 8px;background:#f1f5f9;border:1px solid #e2e8f0;font-size:13px;text-align:center;', th ? 'วัน / คาบ' : 'Day / Period', headRow);
     periods.forEach((p) => {
       const c = mk('th', 'padding:8px 6px;background:#f1f5f9;border:1px solid #e2e8f0;text-align:center;', undefined, headRow);
-      mk('div', 'font-size:16px;font-weight:800;color:#be185d;', p, c);
+      mk('div', 'font-size:16px;font-weight:700;color:#be185d;', p, c);
       mk('div', 'font-size:11px;color:#64748b;font-weight:600;', timeOf[p] || '', c);
     });
 
     tbody = mk('tbody', '', undefined, table);
     days.forEach((day) => {
       const tr = mk('tr', '', undefined, tbody);
-      mk('td', 'padding:10px 8px;border:1px solid #e2e8f0;background:#fff7ed;font-weight:800;font-size:14px;text-align:center;vertical-align:middle;', day, tr);
+      mk('td', 'padding:10px 8px;border:1px solid #e2e8f0;background:#fff7ed;font-weight:700;font-size:14px;text-align:center;vertical-align:middle;', day, tr);
       periods.forEach((p) => {
         const td = mk('td', 'padding:6px;border:1px solid #e2e8f0;vertical-align:top;', undefined, tr);
         items
@@ -465,7 +465,7 @@ export async function renderTimetableToCanvas(
           .forEach((i) => {
             const [bg, bd] = colorOf(i.teacher);
             const card = mk('div', 'margin-bottom:6px;padding:6px 8px;border-radius:8px;background:' + bg + ';border-left:4px solid ' + bd + ';', undefined, td);
-            mk('div', 'font-size:13px;font-weight:800;line-height:1.3;word-break:break-word;', [i.subjectCode, i.subject].filter(Boolean).join(' · '), card);
+            mk('div', 'font-size:13px;font-weight:700;line-height:1.35;word-break:break-word;', [i.subjectCode, i.subject].filter(Boolean).join(' · '), card);
             const where = [i.classLevel, i.room].filter(Boolean).join(' · ');
             if (where) mk('div', 'font-size:12px;color:#334155;line-height:1.35;', where, card);
             if (i.teacher) mk('div', 'font-size:12px;color:#475569;line-height:1.35;word-break:break-word;', i.teacher, card);
@@ -562,7 +562,7 @@ export async function rowsToPdfBlob(
       'position:absolute;left:0;top:0;z-index:-1;pointer-events:none;background:#ffffff;color:#0f172a;padding:20px;box-sizing:border-box;font-family:"Sarabun","Noto Sans Thai","Quicksand",system-ui,sans-serif;width:' + width + 'px;'
     );
     root.id = EXPORT_ROOT_ID;
-    mk('div', 'font-size:20px;font-weight:800;margin-bottom:2px;', opts.title, root);
+    mk('div', 'font-size:20px;font-weight:700;margin-bottom:2px;', opts.title, root);
     mk('div', 'font-size:12px;color:#64748b;margin-bottom:10px;', [opts.subtitle, (p + 1) + '/' + pages].filter(Boolean).join('  ·  '), root);
     const table = mk('table', 'width:100%;border-collapse:collapse;table-layout:auto;', undefined, root);
     const hr = mk('tr', '', undefined, mk('thead', '', undefined, table));

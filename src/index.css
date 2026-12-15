@@ -7,6 +7,178 @@
 @theme {
   --font-sans: "Quicksand", "Mali", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Quicksand", "Mali", ui-sans-serif, system-ui, sans-serif;
+
+  /* Harmonized Soft-Pastel Palette (60% Soft Lavender lead + 12 distinct non-garish page accents) */
+  /* 1. Overview / Core Brand — Soft Lavender */
+  --color-purple-50: #f7f4ff;
+  --color-purple-100: #ede6fe;
+  --color-purple-200: #ddd1fc;
+  --color-purple-300: #c4b0f7;
+  --color-purple-400: #a486ea;
+  --color-purple-500: #8766d8;
+  --color-purple-600: #7250c4;
+  --color-purple-700: #5c3da6;
+  --color-purple-800: #483082;
+  --color-purple-900: #352360;
+  --color-purple-950: #231642;
+
+  /* 2. Report Center — Soft Royal Wisteria */
+  --color-violet-50: #f6f3ff;
+  --color-violet-100: #eae3fe;
+  --color-violet-200: #d6c8fc;
+  --color-violet-300: #baa3f5;
+  --color-violet-400: #9979e6;
+  --color-violet-500: #7f5cd4;
+  --color-violet-600: #6b47bd;
+  --color-violet-700: #56379c;
+  --color-violet-800: #432b7a;
+  --color-violet-900: #32205c;
+
+  /* 3. Admin Toolbox — Soft Periwinkle */
+  --color-indigo-50: #f3f5ff;
+  --color-indigo-100: #e5e9fe;
+  --color-indigo-200: #cdd4fb;
+  --color-indigo-300: #adb8f5;
+  --color-indigo-400: #8696ea;
+  --color-indigo-500: #6879d6;
+  --color-indigo-600: #5464be;
+  --color-indigo-700: #43509c;
+  --color-indigo-800: #343f7a;
+  --color-indigo-900: #272f5c;
+
+  /* 4. AI Companion — Soft Cornflower Bluebell */
+  --color-blue-50: #f2f7ff;
+  --color-blue-100: #e3eefe;
+  --color-blue-200: #c8defc;
+  --color-blue-300: #a1c5f7;
+  --color-blue-400: #76a6ec;
+  --color-blue-500: #558ad8;
+  --color-blue-600: #4174bf;
+  --color-blue-700: #345d9c;
+  --color-blue-800: #29497b;
+  --color-blue-900: #1f375e;
+
+  /* 5. Today — Soft Powder Sky */
+  --color-sky-50: #f1f9fe;
+  --color-sky-100: #e1f2fc;
+  --color-sky-200: #c3e4f8;
+  --color-sky-300: #98cef0;
+  --color-sky-400: #69b3e2;
+  --color-sky-500: #4797cb;
+  --color-sky-600: #357dae;
+  --color-sky-700: #2a658d;
+  --color-sky-800: #225070;
+  --color-sky-900: #1b3e57;
+
+  /* 6. Entertainment — Soft Seafoam Teal */
+  --color-teal-50: #f0faf8;
+  --color-teal-100: #dcf3ef;
+  --color-teal-200: #bce6df;
+  --color-teal-300: #8fd3c8;
+  --color-teal-400: #61b9ab;
+  --color-teal-500: #439e90;
+  --color-teal-600: #338377;
+  --color-teal-700: #296a60;
+  --color-teal-800: #21544d;
+  --color-teal-900: #1a423c;
+
+  /* 7. Calendar & Deadlines — Soft Sage Mint */
+  --color-emerald-50: #f1faf5;
+  --color-emerald-100: #dff3e8;
+  --color-emerald-200: #c0e6d2;
+  --color-emerald-300: #94d2b2;
+  --color-emerald-400: #66b890;
+  --color-emerald-500: #489d75;
+  --color-emerald-600: #378360;
+  --color-emerald-700: #2b6a4d;
+  --color-emerald-800: #23543d;
+  --color-emerald-900: #1b4230;
+
+  /* 8. Spreadsheet / Table — Soft Honey Butter */
+  --color-amber-50: #fefaf0;
+  --color-amber-100: #fcf1d8;
+  --color-amber-200: #f6e0ae;
+  --color-amber-300: #edc97d;
+  --color-amber-400: #dfae4e;
+  --color-amber-500: #c48c2c;
+  --color-amber-600: #a16c1b;
+  --color-amber-700: #825514;
+  --color-amber-800: #674310;
+  --color-amber-900: #4f330d;
+
+  --color-yellow-50: #fefcf0;
+  --color-yellow-100: #fbf4d6;
+  --color-yellow-200: #f5e5aa;
+  --color-yellow-300: #ebd078;
+  --color-yellow-400: #ddb84a;
+  --color-yellow-500: #c39a2c;
+  --color-yellow-600: #9f791d;
+  --color-yellow-700: #7f5f16;
+
+  /* 9. News Board — Soft Apricot Peach */
+  --color-orange-50: #fff7f2;
+  --color-orange-100: #feece0;
+  --color-orange-200: #fbd6be;
+  --color-orange-300: #f4b790;
+  --color-orange-400: #e89464;
+  --color-orange-500: #d67846;
+  --color-orange-600: #bd5f31;
+  --color-orange-700: #994b26;
+  --color-orange-800: #7a3c1f;
+  --color-orange-900: #5f2f18;
+
+  /* 10. Teacher Care — Soft Dusty Rose */
+  --color-rose-50: #fff4f6;
+  --color-rose-100: #fde6eb;
+  --color-rose-200: #f9cdd7;
+  --color-rose-300: #f0a8b8;
+  --color-rose-400: #e27e95;
+  --color-rose-500: #cf5e79;
+  --color-rose-600: #b64763;
+  --color-rose-700: #943850;
+  --color-rose-800: #762d40;
+  --color-rose-900: #5c2332;
+
+  /* 11. Schedule — Soft Sakura Blush */
+  --color-pink-50: #fef5fa;
+  --color-pink-100: #fce7f3;
+  --color-pink-200: #f7cfe5;
+  --color-pink-300: #edaad0;
+  --color-pink-400: #de81b4;
+  --color-pink-500: #c9629b;
+  --color-pink-600: #af4b83;
+  --color-pink-700: #8e3b6a;
+  --color-pink-800: #712f55;
+  --color-pink-900: #582542;
+
+  /* 12. Honor Board — Soft Pastel Orchid */
+  --color-fuchsia-50: #fcf5fe;
+  --color-fuchsia-100: #f7e6fc;
+  --color-fuchsia-200: #ecccf7;
+  --color-fuchsia-300: #dca5ef;
+  --color-fuchsia-400: #c77de2;
+  --color-fuchsia-500: #b05fd0;
+  --color-fuchsia-600: #9649b5;
+  --color-fuchsia-700: #793a94;
+  --color-fuchsia-800: #602e76;
+  --color-fuchsia-900: #4b245c;
+
+  /* Supporting muted semantic accents */
+  --color-lime-50: #f6fae9;
+  --color-lime-100: #e9f3cf;
+  --color-lime-200: #d4e6a4;
+  --color-lime-400: #9fc24e;
+  --color-lime-500: #81a634;
+  --color-lime-600: #678725;
+  --color-lime-700: #516b1d;
+
+  --color-red-50: #fef4f4;
+  --color-red-100: #fde6e6;
+  --color-red-200: #f9cbcb;
+  --color-red-400: #e27c7c;
+  --color-red-500: #ce5c5c;
+  --color-red-600: #b54545;
+  --color-red-700: #933636;
 }
 
 body {
@@ -22,7 +194,7 @@ body {
     radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.21) 0%, transparent 40%),
     radial-gradient(circle at 5% 95%, rgba(147, 51, 234, 0.13) 0%, transparent 35%),
     linear-gradient(135deg, #fff0f8 0%, #f7effe 45%, #edf4ff 100%) !important;
-  color: #0a0f1d; /* Elite, ultra-deep dark slate for perfect premium light readability */
+  color: #1c1830; /* Soft deep plum-ink for effortless, low-glare reading on white cards */
   font-family: var(--font-sans);
   transition: background 0.5s ease;
 }
@@ -35,7 +207,7 @@ body {
     radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.17) 0%, transparent 40%),
     radial-gradient(circle at 5% 95%, rgba(147, 51, 234, 0.12) 0%, transparent 35%),
     linear-gradient(135deg, #1d0d2a 0%, #161335 45%, #0a1b33 100%) !important;
-  color: #ffffff !important;
+  color: #f3f2fa !important;
 }
 
 @layer base {
@@ -104,178 +276,177 @@ body {
   }
 }
 
-/* Deepened font colors for high-contrast elite legibility (เข้มขึ้นตามสไตล์ Premium High-Contrast) */
+/* Balanced, effortless high-contrast ink hierarchy in Light Mode (easy to read on white cards) */
 :not(.dark) {
-  .text-slate-300 { color: #57657a !important; }
-  .text-slate-400 { color: #3b4b60 !important; }
-  .text-slate-500 { color: #1e293b !important; }
-  .text-slate-600 { color: #0f172a !important; }
-  .text-slate-700 { color: #0a1120 !important; }
-  .text-slate-800 { color: #020617 !important; }
-  .text-slate-900 { color: #000000 !important; }
+  .text-slate-300 { color: #645f7d !important; }
+  .text-slate-400 { color: #544e70 !important; }
+  .text-slate-500 { color: #403b59 !important; }
+  .text-slate-600 { color: #2e2945 !important; }
+  .text-slate-700 { color: #221d38 !important; }
+  .text-slate-800 { color: #19152b !important; }
+  .text-slate-900 { color: #120e21 !important; }
+  .text-purple-400 { color: #6c50b5 !important; }
   
   /* Inputs, selects, and placeholder text */
   ::placeholder {
-    color: #475569 !important;
-    opacity: 0.9 !important;
+    color: #6b6685 !important;
+    opacity: 0.92 !important;
   }
   select, input, textarea {
-    color: #070c18 !important;
+    color: #1c1830 !important;
   }
 }
 
-/* Dark mode clear reading style overrides to keep it gorgeous and highly readable */
+/* Comfortable, low-glare luminous ink hierarchy in Dark Mode */
 .dark {
-  .text-slate-600 { color: #cbd5e1 !important; }
-  .text-slate-500 { color: #cbd5e1 !important; }
-  .text-slate-400 { color: #e2e8f0 !important; }
-  .text-slate-350 { color: #f1f5f9 !important; }
-  .text-slate-300 { color: #f8fafc !important; }
-  .text-slate-200 { color: #ffffff !important; }
-  .text-slate-100 { color: #ffffff !important; }
+  .text-slate-600 { color: #aeb6cc !important; }
+  .text-slate-500 { color: #b9c2d8 !important; }
+  .text-slate-400 { color: #cdd5e6 !important; }
+  .text-slate-350 { color: #dfe5f2 !important; }
+  .text-slate-300 { color: #e8ecf7 !important; }
+  .text-slate-200 { color: #f3f5fc !important; }
+  .text-slate-100 { color: #f8f9fe !important; }
   
   /* Inputs, selects, and placeholder text in dark mode */
   ::placeholder {
-    color: #94a3b8 !important;
+    color: #9ba5bf !important;
     opacity: 0.95 !important;
   }
   select, input, textarea {
-    color: #f8fafc !important;
+    color: #f3f5fc !important;
   }
 }
 
-/* Acrylic Glassmorphism Core Overrides for Ultra Premium design */
+/* Clean White Card Surfaces & Soft Diffused Lavender-Neutral Shadows (Light Mode)
+   Tinted pastel badges/alerts/boxes (bg-purple-*, bg-emerald-*, etc.) keep their pastel colors intact. */
 :not(.dark) {
-  /* Panels, cards, sections */
   .bg-white,
+  .bg-white\/95,
+  .bg-white\/90,
   .bg-white\/80,
-  .rounded-\[2rem\]:not(button), 
-  .rounded-\[2\.5rem\]:not(button),
-  .rounded-3xl:not(button),
-  .rounded-2xl:not(button):not(select):not(input) {
-    background-color: rgba(255, 255, 255, 0.34) !important;
-    backdrop-filter: blur(18px) saturate(155%) !important;
-    -webkit-backdrop-filter: blur(18px) saturate(155%) !important;
-    border-color: rgba(255, 255, 255, 0.55) !important;
-    box-shadow: 0 8px 32px rgba(236, 72, 153, 0.04), 
-                inset 1px 1px 2px rgba(255, 255, 255, 0.72),
-                inset -1px -1px 2px rgba(255, 255, 255, 0.18) !important;
+  .bg-white\/70,
+  .rounded-\[3rem\]:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-slate-"]):not([class*="bg-gradient-"]),
+  .rounded-\[2\.5rem\]:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-slate-"]):not([class*="bg-gradient-"]),
+  .rounded-\[2rem\]:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-slate-"]):not([class*="bg-gradient-"]),
+  .rounded-3xl:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-slate-"]):not([class*="bg-gradient-"]),
+  .rounded-2xl:not(button):not(select):not(input):not(textarea):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-slate-"]):not([class*="bg-gradient-"]) {
+    background-color: #ffffff !important;
+    border-color: rgba(135, 102, 216, 0.14) !important;
+    box-shadow: 0 6px 24px rgba(92, 61, 166, 0.06),
+                0 1px 3px rgba(28, 24, 48, 0.035) !important;
   }
 
-  /* Specific select and inputs inside white fields */
+  /* Clean white inputs/selects/textareas with soft lavender-slate border */
   select, input:not([type="checkbox"]):not([type="radio"]), textarea {
-    background-color: rgba(255, 255, 255, 0.4) !important;
-    backdrop-filter: blur(8px) !important;
-    -webkit-backdrop-filter: blur(8px) !important;
-    border-color: rgba(255, 255, 255, 0.48) !important;
+    background-color: #ffffff !important;
+    border-color: rgba(135, 102, 216, 0.22) !important;
   }
 }
 
+/* Deep Restful Slate-Indigo Card Surfaces & Calm Shadows (Dark Mode) */
 .dark {
-  /* Panels, cards, sections inside dark mode */
   .bg-slate-900,
   .bg-slate-900\/80,
-  .rounded-\[2rem\]:not(button), 
-  .rounded-\[2\.5rem\]:not(button),
-  .rounded-3xl:not(button),
-  .rounded-2xl:not(button):not(select):not(input) {
-    background-color: rgba(15, 23, 42, 0.36) !important; /* Semi-transparent slate-900 for clearer acrylic */
-    backdrop-filter: blur(20px) saturate(155%) !important;
-    -webkit-backdrop-filter: blur(20px) saturate(155%) !important;
-    border-color: rgba(255, 255, 255, 0.09) !important;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.26),
-                inset 1px 1px 1px rgba(255, 255, 255, 0.07),
-                inset -1px -1px 1px rgba(0, 0, 0, 0.22) !important;
+  .bg-slate-900\/60,
+  .rounded-\[3rem\]:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-gradient-"]),
+  .rounded-\[2\.5rem\]:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-gradient-"]),
+  .rounded-\[2rem\]:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-gradient-"]),
+  .rounded-3xl:not(button):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-gradient-"]),
+  .rounded-2xl:not(button):not(select):not(input):not(textarea):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-sky-"]):not([class*="bg-teal-"]):not([class*="bg-emerald-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-orange-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-fuchsia-"]):not([class*="bg-lime-"]):not([class*="bg-red-"]):not([class*="bg-gradient-"]) {
+    background-color: rgba(20, 22, 41, 0.88) !important;
+    backdrop-filter: blur(16px) saturate(135%) !important;
+    -webkit-backdrop-filter: blur(16px) saturate(135%) !important;
+    border-color: rgba(196, 176, 247, 0.13) !important;
+    box-shadow: 0 10px 28px rgba(4, 6, 18, 0.4),
+                inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
   }
 
   /* Secondary inputs/selects on dark dashboards */
   .bg-slate-800,
   select, input:not([type="checkbox"]):not([type="radio"]), textarea {
-    background-color: rgba(30, 41, 59, 0.12) !important;
-    backdrop-filter: blur(8px) !important;
-    -webkit-backdrop-filter: blur(8px) !important;
-    border-color: rgba(255, 255, 255, 0.05) !important;
+    background-color: rgba(26, 29, 54, 0.78) !important;
+    border-color: rgba(196, 176, 247, 0.16) !important;
   }
 }
 
-/* Base Acrylic Helper Panels */
+/* Base Frosted Navigation / Chrome Panels */
 .glass-panel {
-  backdrop-filter: blur(14px) saturate(155%) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(155%) !important;
+  backdrop-filter: blur(18px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(140%) !important;
 }
 
 :not(.dark) .glass-panel {
-  background-color: rgba(255, 255, 255, 0.16) !important;
-  border-color: rgba(255, 255, 255, 0.44) !important;
-  box-shadow: 0 8px 32px rgba(31, 38, 135, 0.035), inset 1px 1px 0px rgba(255, 255, 255, 0.55) !important;
+  background-color: rgba(255, 255, 255, 0.78) !important;
+  border-color: rgba(135, 102, 216, 0.14) !important;
+  box-shadow: 0 6px 24px rgba(92, 61, 166, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
 }
 
 .dark .glass-panel {
-  background-color: rgba(15, 23, 42, 0.14) !important;
-  border-color: rgba(255, 255, 255, 0.07) !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18), inset 1px 1px 0px rgba(255, 255, 255, 0.04) !important;
+  background-color: rgba(17, 18, 36, 0.78) !important;
+  border-color: rgba(196, 176, 247, 0.12) !important;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
 }
 
 /* Popups, toasts, notification cards and drawers: fully solid, readable surfaces.
-   Marked with data-popup. The doubled :not(.dark) raises specificity so these beat the acrylic rules above
+   Marked with data-popup. The doubled :not(.dark) raises specificity so these beat the card rules above
    (inline backgrounds lose to those !important rules). */
 :not(.dark):not(.dark) [data-popup] {
   background-color: #ffffff !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border-color: rgba(196, 181, 253, 0.6) !important;
-  box-shadow: 0 18px 50px rgba(76, 29, 149, 0.25) !important;
+  border-color: rgba(196, 176, 247, 0.55) !important;
+  box-shadow: 0 18px 46px rgba(72, 48, 130, 0.18) !important;
   opacity: 1 !important;
 }
 .dark.dark [data-popup] {
-  background-color: #0f172a !important;
+  background-color: #141629 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border-color: rgba(148, 163, 184, 0.28) !important;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6) !important;
+  border-color: rgba(196, 176, 247, 0.22) !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.56) !important;
   opacity: 1 !important;
 }
 :not(.dark):not(.dark) [data-popup="dark"] {
-  background-color: #0f172a !important;
-  border-color: rgba(148, 163, 184, 0.28) !important;
+  background-color: #141629 !important;
+  border-color: rgba(196, 176, 247, 0.22) !important;
 }
 :not(.dark):not(.dark) [data-popup="alert"] {
-  background-color: #fff1f2 !important;
-  border-color: #fda4af !important;
+  background-color: #fff4f6 !important;
+  border-color: #f0a8b8 !important;
 }
 .dark.dark [data-popup="alert"] {
-  background-color: #3b0d17 !important;
-  border-color: rgba(251, 113, 133, 0.5) !important;
+  background-color: #361321 !important;
+  border-color: rgba(226, 126, 149, 0.45) !important;
 }
-/* cards inside popups: soft tint on the solid panel, no see-through blur */
+/* cards inside popups: soft lavender tint on the solid panel, no see-through blur */
 :not(.dark):not(.dark) [data-popup] :is(.rounded-xl, .rounded-2xl, .rounded-3xl, .rounded-\[2rem\], .rounded-\[2\.5rem\]):not(button):not(select):not(input) {
-  background-color: rgba(124, 58, 237, 0.06) !important;
+  background-color: rgba(135, 102, 216, 0.06) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
 }
 .dark.dark [data-popup] :is(.rounded-xl, .rounded-2xl, .rounded-3xl, .rounded-\[2rem\], .rounded-\[2\.5rem\]):not(button):not(select):not(input) {
-  background-color: rgba(255, 255, 255, 0.06) !important;
+  background-color: rgba(255, 255, 255, 0.05) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
 }
 
-/* AI chatbot panel: solid background so the page never shows through */
+/* AI chatbot panel: solid crisp white (light) / deep twilight (dark) */
 :not(.dark):not(.dark) [data-solid="chat"] {
-  background-color: #fdfbff !important;
+  background-color: #ffffff !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border-color: rgba(196, 181, 253, 0.6) !important;
+  border-color: rgba(135, 102, 216, 0.2) !important;
 }
 .dark.dark [data-solid="chat"] {
-  background-color: #120f26 !important;
+  background-color: #141629 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border-color: rgba(88, 28, 135, 0.45) !important;
+  border-color: rgba(196, 176, 247, 0.18) !important;
 }
 
-/* Custom Scrollbar Styling - Craft Selection Cotton Candy & Candy Glow (ชมพู-ม่วงพาสเทล) */
+/* Custom Scrollbar Styling — Calm Soft Lavender Pastel (zero neon glare) */
 ::-webkit-scrollbar,
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px !important;
@@ -283,53 +454,53 @@ body {
 }
 ::-webkit-scrollbar-track,
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: rgba(135, 102, 216, 0.04) !important;
   border-radius: 9999px !important;
 }
 
-/* Light Theme: Cotton Candy Gradation with hover/click color states */
+/* Light Theme: Soft Lavender Mist */
 ::-webkit-scrollbar-thumb,
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: linear-gradient(135deg, #FFB7D5 0%, #D8B4FE 100%) !important; /* ชมพู-ม่วงพาสเทล แสนน่ารัก */
+  background: linear-gradient(135deg, #d7c7fa 0%, #c4b0f7 100%) !important;
   border-radius: 9999px !important;
-  border: 1.5px solid rgba(255, 255, 255, 0.8) !important;
-  box-shadow: 0 1px 4px rgba(236, 72, 153, 0.15) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 0 1px 3px rgba(114, 80, 196, 0.14) !important;
 }
 
-/* Light Theme Hover: Sweet Pink & Juicy Violet (เด่นสว่างสดใสแสนหวาน) */
+/* Light Theme Hover: Velvety Wisteria */
 ::-webkit-scrollbar-thumb:hover,
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(135deg, #FF5EA4 0%, #8B5CF6 100%) !important; /* Sweet Pink & Juicy Violet */
-  box-shadow: 0 2px 8px rgba(255, 94, 164, 0.45) !important;
+  background: linear-gradient(135deg, #b59ced 0%, #9678df 100%) !important;
+  box-shadow: 0 2px 6px rgba(114, 80, 196, 0.24) !important;
 }
 
-/* Light Theme Active: Click adjustment to hot intense cotton glow */
+/* Light Theme Active: Soft Royal Plum */
 ::-webkit-scrollbar-thumb:active,
 .custom-scrollbar::-webkit-scrollbar-thumb:active {
-  background: linear-gradient(135deg, #EC4899 0%, #6D28D9 100%) !important; /* ปรับสีเมื่อคลิกสะกดใจ */
-  box-shadow: 0 4px 12px rgba(236, 72, 153, 0.6) !important;
+  background: linear-gradient(135deg, #8766d8 0%, #7250c4 100%) !important;
+  box-shadow: 0 2px 8px rgba(92, 61, 166, 0.3) !important;
 }
 
-/* Dark Theme: Candy Glow - soft neon pastel reflecting gentle soothing screen glow */
+/* Dark Theme: Calm Twilight Lavender */
 .dark ::-webkit-scrollbar-thumb,
 .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: linear-gradient(135deg, rgba(255, 148, 219, 0.45) 0%, rgba(177, 140, 248, 0.45) 100%) !important; /* นีออนพาสเทลอ่อน ๆ อ่อนโยนต่อสายตา */
-  border: 1.5px solid rgba(15, 23, 42, 0.6) !important;
-  box-shadow: 0 0 6px rgba(177, 140, 248, 0.25) !important;
+  background: linear-gradient(135deg, rgba(164, 134, 234, 0.38) 0%, rgba(135, 102, 216, 0.38) 100%) !important;
+  border: 1.5px solid rgba(20, 22, 41, 0.65) !important;
+  box-shadow: 0 0 4px rgba(135, 102, 216, 0.2) !important;
 }
 
-/* Dark Theme Hover: Bright Sweet Neon Glow */
+/* Dark Theme Hover: Soft Wisteria Glow */
 .dark ::-webkit-scrollbar-thumb:hover,
 .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(135deg, rgba(255, 64, 163, 0.85) 0%, rgba(168, 85, 247, 0.85) 100%) !important; /* Sweet Pink & Juicy Violet Neon */
-  box-shadow: 0 0 10px rgba(255, 64, 163, 0.6) !important;
+  background: linear-gradient(135deg, rgba(186, 163, 245, 0.62) 0%, rgba(153, 121, 230, 0.62) 100%) !important;
+  box-shadow: 0 0 6px rgba(153, 121, 230, 0.3) !important;
 }
 
-/* Dark Theme Active: Click adjustment in Dark Mode */
+/* Dark Theme Active: Gentle Velvet Violet */
 .dark ::-webkit-scrollbar-thumb:active,
 .dark .custom-scrollbar::-webkit-scrollbar-thumb:active {
-  background: linear-gradient(135deg, #FF2E93 0%, #A855F7 100%) !important; /* นีออนพาสเทลสะท้อนสว่างสดใสเมื่อคลิกแคนดี้เปล่งประกาย */
-  box-shadow: 0 0 14px rgba(255, 46, 147, 0.9) !important;
+  background: linear-gradient(135deg, rgba(164, 134, 234, 0.82) 0%, rgba(127, 92, 212, 0.82) 100%) !important;
+  box-shadow: 0 0 8px rgba(135, 102, 216, 0.42) !important;
 }
 
 /* Mobile & Tablet custom scrollbars are extremely thin (2px instead of 3.5px) and blend instantly */

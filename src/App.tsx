@@ -1,17 +1,15 @@
-import { useState, useEffect, useId } from 'react';
+import { useState, useEffect, useId, lazy, Suspense } from 'react';
 import { motion, MotionConfig } from 'motion/react';
 import { User } from 'firebase/auth';
 import { initAuth, googleSignIn } from './lib/firebase';
-import Dashboard from './components/Dashboard';
-import ExportPreviewModal from './components/ExportPreviewModal';
-import MascotIllustration from './components/MascotIllustration';
-import FloatingBubbles from './components/FloatingBubbles';
-// @ts-ignore
-import mascotImage from './mascot.jpg';
 import { cn } from './lib/utils';
 import { Sun, Moon, ArrowRight } from 'lucide-react';
 import { translations, Language } from './constants/translations';
 import WorkLoopLoader from './components/WorkLoopLoader';
+
+const loadDashboard = () => import('./components/Dashboard');
+const Dashboard = lazy(loadDashboard);
+const ExportPreviewModal = lazy(() => import('./components/ExportPreviewModal'));
 
 function MonoGoogleMark({ className }: { className?: string }) {
   return (
@@ -57,6 +55,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // British (UK) English is the default; Thai is used only after the user switches, and the choice is remembered.
   const [lang, setLangState] = useState<Language>(() => {
@@ -74,16 +73,8 @@ export default function App() {
     document.documentElement.lang = lang === 'th' ? 'th' : 'en-GB';
   }, [lang]);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [showSplash, setShowSplash] = useState(true);
 
   const t = translations[lang];
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowSplash(false);
-    }, 2800); // 2.8 seconds of elegant launch animation
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     if (theme === 'dark') {
@@ -94,8 +85,17 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    // Preload Dashboard bundle in the background if a cached session exists
+    try {
+      if (localStorage.getItem('workloop_access_token')) {
+        void loadDashboard();
+      }
+    } catch {
+      /* ignore */
+    }
     const unsubscribe = initAuth(
       (currentUser, accessToken) => {
+        void loadDashboard();
         setUser(currentUser);
         setToken(accessToken);
         setLoading(false);
@@ -110,9 +110,11 @@ export default function App() {
   }, []);
 
   const handleLogin = async () => {
+    if (signingIn) return;
     try {
-      setLoading(true);
+      setSigningIn(true);
       setError(null);
+      void loadDashboard();
       const result = await googleSignIn();
       if (result) {
         setUser(result.user);
@@ -126,102 +128,26 @@ export default function App() {
         setError(lang === 'th' ? 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง' : 'Failed to sign in. Please try again.');
       }
     } finally {
-      setLoading(false);
+      setSigningIn(false);
     }
   };
-
 
   const toggleTheme = () => {
     setTheme(prev => prev === 'light' ? 'dark' : 'light');
   };
 
-  const [currentHour, setCurrentHour] = useState(new Date().getHours());
-  const [greetingIndex, setGreetingIndex] = useState(0);
-
-  const NEUTRAL_GREETINGS = [
-    {
-      th: "ยินดีต้อนรับสู่ระบบ Workloop 🚀 ร่วมผสานพลังขับเคลื่อนวิชาการ",
-      en: "Welcome to Workloop 🚀 Empowering academic synergy together"
-    },
-    {
-      th: "เตรียมพร้อมเพื่อศิษย์ 🎯 มุ่งมั่นพัฒนาการจัดการเรียนรู้ภาษาต่างประเทศ",
-      en: "Active coaching & learning 🎯 Fostering foreign language teaching excellence"
-    },
-    {
-      th: "คลาสเรียนเปี่ยมคุณค่า ✨ ร่วมยกระดับประสิทธิภาพครูต่างชาติ",
-      en: "High-value classrooms ✨ Unleashing global teacher potential"
-    },
-    {
-      th: "ขับเคลื่อนศักยภาพอย่างต่อเนื่อง 📚 สานต่อวิสัยทัศน์คุณภาพผู้เรียน",
-      en: "Continuous capability drive 📚 Sustaining foreign language education quality"
-    },
-    {
-      th: "ก้าวหน้าไปด้วยกัน 🌟 เรียนรู้ ต่อยอด และตรวจสอบผลงานอย่างยั่งยืน",
-      en: "Elevating standards together 🌟 Reviewing, guiding and shining"
-    },
-    {
-      th: "ความรักในผู้เรียนคือกุญแจหลัก ❤️ สนับสนุนทุกเป้าหมายการสื่อสาร",
-      en: "Passion for learning is key ❤️ Assisting teachers in every classroom goal"
-    }
-  ];
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentHour(new Date().getHours());
-    }, 60000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    const rotationTimer = setInterval(() => {
-      setGreetingIndex(prev => (prev + 1) % NEUTRAL_GREETINGS.length);
-    }, 5000); // Swaps smoothly every 5 seconds
-    return () => clearInterval(rotationTimer);
-  }, []);
-
-  const getBlobStyles = () => {
-    if (currentHour >= 6 && currentHour < 11) {
-      return {
-        blob1: theme === 'dark' ? "bg-amber-500/10 shadow-[0_0_80px_rgba(245,158,11,0.15)]" : "bg-amber-500/25 shadow-[0_0_80px_rgba(245,158,11,0.2)]",
-        blob2: theme === 'dark' ? "bg-orange-500/10" : "bg-orange-500/20",
-        textStyle: "text-amber-500 dark:text-amber-400"
-      };
-    } else if (currentHour >= 11 && currentHour < 17) {
-      return {
-        blob1: theme === 'dark' ? "bg-sky-500/10 shadow-[0_0_80px_rgba(14,165,233,0.15)]" : "bg-sky-400/25 shadow-[0_0_80px_rgba(56,189,248,0.2)]",
-        blob2: theme === 'dark' ? "bg-emerald-500/10" : "bg-emerald-500/20",
-        textStyle: "text-sky-600 dark:text-sky-450"
-      };
-    } else if (currentHour >= 17 && currentHour < 24) {
-      return {
-        blob1: theme === 'dark' ? "bg-purple-500/10 shadow-[0_0_80px_rgba(168,85,247,0.15)]" : "bg-purple-500/25 shadow-[0_0_80px_rgba(168,85,247,0.25)]",
-        blob2: theme === 'dark' ? "bg-pink-500/10" : "bg-pink-500/20",
-        textStyle: "text-purple-600 dark:text-purple-400"
-      };
-    } else {
-      return {
-        blob1: theme === 'dark' ? "bg-indigo-600/10 shadow-[0_0_80px_rgba(79,70,229,0.15)]" : "bg-indigo-400/25 shadow-[0_0_80px_rgba(99,102,241,0.2)]",
-        blob2: theme === 'dark' ? "bg-violet-600/10" : "bg-violet-500/20",
-        textStyle: "text-indigo-600 dark:text-indigo-400"
-      };
-    }
-  };
-
-  const blobStyles = getBlobStyles();
-  const greetingText = lang === 'th' ? NEUTRAL_GREETINGS[greetingIndex].th : NEUTRAL_GREETINGS[greetingIndex].en;
-
-  const busy = showSplash || loading;
-
-  if (!showSplash && user && token) {
+  if (user && token) {
     return (
       <MotionConfig reducedMotion="user">
-        <Dashboard accessToken={token} user={user} lang={lang} setLang={setLang} theme={theme} setTheme={setTheme} />
-        <ExportPreviewModal lang={lang} />
+        <Suspense fallback={<WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />}>
+          <Dashboard accessToken={token} user={user} lang={lang} setLang={setLang} theme={theme} setTheme={setTheme} />
+          <ExportPreviewModal lang={lang} />
+        </Suspense>
       </MotionConfig>
     );
   }
 
-  if (busy) {
+  if (loading) {
     return (
       <MotionConfig reducedMotion="user">
         <WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />
@@ -329,16 +255,17 @@ export default function App() {
 
               <button
                 type="button"
+                disabled={signingIn}
                 onClick={handleLogin}
                 className={cn(
-                  'group inline-flex items-center justify-start gap-2.5 px-3 -ml-3 py-2 rounded-xl font-semibold text-[1.05rem] leading-none transition-all duration-200 cursor-pointer active:scale-[0.98] whitespace-nowrap',
+                  'group inline-flex items-center justify-start gap-2.5 px-3 -ml-3 py-2 rounded-xl font-semibold text-[1.05rem] leading-none transition-all duration-200 cursor-pointer active:scale-[0.98] whitespace-nowrap disabled:opacity-60 disabled:cursor-wait',
                   dark
                     ? 'bg-transparent hover:bg-white/[0.08] text-white'
                     : 'bg-transparent hover:bg-white/40 text-purple-900'
                 )}
               >
                 <MonoGoogleMark className="w-[16px] h-[16px] opacity-80 group-hover:opacity-100 transition-opacity" />
-                <span>{t.loginTitle}</span>
+                <span>{signingIn ? (th ? 'กำลังเข้าสู่ระบบ...' : 'Signing in...') : t.loginTitle}</span>
                 <ArrowRight className="w-4 h-4 opacity-55 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
               </button>
 
@@ -393,9 +320,10 @@ export default function App() {
             )}
             <button
               type="button"
+              disabled={signingIn}
               onClick={handleLogin}
               className={cn(
-                'group w-full min-h-[48px] px-1 border-b font-semibold text-base flex items-center justify-between gap-3 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap',
+                'group w-full min-h-[48px] px-1 border-b font-semibold text-base flex items-center justify-between gap-3 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-wait',
                 dark
                   ? 'border-white/25 hover:border-white/60 text-white'
                   : 'border-purple-900/25 hover:border-purple-900/60 text-purple-900'
@@ -403,7 +331,7 @@ export default function App() {
             >
               <span className="inline-flex items-center gap-2.5">
                 <MonoGoogleMark className="w-[16px] h-[16px] opacity-85" />
-                <span>{t.loginTitle}</span>
+                <span>{signingIn ? (th ? 'กำลังเข้าสู่ระบบ...' : 'Signing in...') : t.loginTitle}</span>
               </span>
               <ArrowRight className="w-4 h-4 opacity-60 group-hover:translate-x-1 transition-transform" />
             </button>
