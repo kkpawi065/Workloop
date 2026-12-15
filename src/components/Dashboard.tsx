@@ -117,7 +117,7 @@ import ManageSemestersModal from './ManageSemestersModal';
 import TeacherCareHub from './TeacherCareHub';
 import { useSemesters } from '../lib/semesters';
 import { semesterLabel, getEvaluationFormUrl } from '../constants/semesters';
-import ReportPanel from './ReportPanel';
+import ReportPanel, { parseRating, ratingLabel, nameKey } from './ReportPanel';
 import { AdminQuickEvaluationForm, AdminSupervisionCoveragePlanner, type QuickEvalPrefill } from './AdminSupervisionTools';
 import { isAdminEmail } from '../constants/access';
 
@@ -5134,6 +5134,88 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     return targetIndices.filter(i => i < headers.length);
   }, [headers, viewMode]);
 
+  const overviewKpiStats = useMemo(() => {
+    // 1. Entries added in the last 7 days & latest recorded date
+    const d7 = new Date();
+    d7.setDate(d7.getDate() - 6);
+    const sevenDaysAgoStr = `${d7.getFullYear()}-${String(d7.getMonth() + 1).padStart(2, '0')}-${String(d7.getDate()).padStart(2, '0')}`;
+    let thisWeekCount = 0;
+    let latestDate = '';
+    for (const row of rows) {
+      const nd = normalizeDateStr(String(row[dateIdx] || ''));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(nd)) {
+        if (nd >= sevenDaysAgoStr) thisWeekCount++;
+        if (!latestDate || nd > latestDate) latestDate = nd;
+      }
+    }
+
+    // 2. Overall 5-point average score across evaluation criteria
+    let scoreSum = 0;
+    let scoreCount = 0;
+    for (const row of rows) {
+      for (const idx of aspectIndices) {
+        const parsed = parseRating(row[idx]);
+        if (parsed !== null) {
+          scoreSum += parsed;
+          scoreCount++;
+        } else {
+          const fallback = mapRatingToScore(row[idx]);
+          if (fallback > 0) {
+            scoreSum += fallback / 2;
+            scoreCount++;
+          }
+        }
+      }
+    }
+    const avgScore = scoreCount > 0 ? scoreSum / scoreCount : null;
+
+    // 3. Foreign teacher evaluation coverage vs. scheduled foreign teachers
+    const scheduledForeignKeys = new Set<string>();
+    const sv: any[][] | undefined = scheduleData?.values as any;
+    if (sv && sv.length > 1) {
+      const sh = (sv[0] || []).map((h: any) => String(h || '').trim());
+      const nameI = sh.findIndex((h: string) => /ชื่อ-?สกุล|ชื่อครู|teacher|name/i.test(h));
+      const typeI = sh.findIndex((h: string) => /ประเภท|type/i.test(h));
+      if (nameI !== -1) {
+        for (const r of sv.slice(1)) {
+          const name = String(r?.[nameI] ?? '').trim();
+          if (!name || /[\u0E00-\u0E7F]/.test(name)) continue;
+          const ty = typeI === -1 ? '' : String(r?.[typeI] ?? '').trim();
+          if (ty && ty !== 'สอน') continue;
+          const k = nameKey(name);
+          if (k) scheduledForeignKeys.add(k);
+        }
+      }
+    }
+
+    const evaluatedKeys = new Set<string>();
+    for (const row of rows) {
+      const rawName = String(row[coTeacherIdx] || row[teacherIdx] || '').trim();
+      const k = nameKey(rawName);
+      if (k) evaluatedKeys.add(k);
+    }
+
+    const totalForeign = scheduledForeignKeys.size;
+    let evaluatedForeign = evaluatedKeys.size;
+    if (totalForeign > 0) {
+      const evalArr = Array.from(evaluatedKeys);
+      evaluatedForeign = Array.from(scheduledForeignKeys).filter(k =>
+        evalArr.some(e => e === k || e.includes(k) || k.includes(e))
+      ).length;
+    }
+    const remainingForeign = totalForeign > 0 ? Math.max(0, totalForeign - evaluatedForeign) : 0;
+
+    return {
+      totalEntries: rows.length,
+      thisWeekCount,
+      latestDate,
+      avgScore,
+      evaluatedForeign,
+      totalForeign,
+      remainingForeign,
+    };
+  }, [rows, aspectIndices, dateIdx, coTeacherIdx, teacherIdx, scheduleData]);
+
   // Dynamic advanced filtering values
   const uniqueTeachers = useMemo(() => {
     const currentData = viewMode === 'teacher' ? teacherData : studentData;
@@ -7137,9 +7219,38 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                 {/* Stats Cards Row */}
                 <section className="grid grid-cols-3 gap-2.5 sm:gap-5">
                   {[
-                    { label: t.totalEntries, value: rows.length.toLocaleString(), color: "purple", trend: "+12.5% this week" },
-                    { label: t.columnsView, value: headers.length, color: "sky", trend: "Awaiting Validation" },
-                    { label: t.syncLatency, value: "1.2s", color: "emerald", trend: "Optimisation: Optimal" },
+                    {
+                      label: t.totalEntries,
+                      value: overviewKpiStats.totalEntries.toLocaleString(),
+                      color: "purple",
+                      trend: overviewKpiStats.thisWeekCount > 0
+                        ? (lang === 'th' ? `+${overviewKpiStats.thisWeekCount.toLocaleString()} ใน 7 วันล่าสุด` : `+${overviewKpiStats.thisWeekCount.toLocaleString()} this week`)
+                        : overviewKpiStats.latestDate
+                          ? (lang === 'th' ? `ล่าสุด ${overviewKpiStats.latestDate}` : `Latest ${overviewKpiStats.latestDate}`)
+                          : '—',
+                    },
+                    {
+                      label: lang === 'th' ? 'คะแนนเฉลี่ยรวม' : 'AVERAGE SCORE',
+                      value: overviewKpiStats.avgScore !== null ? overviewKpiStats.avgScore.toFixed(2) : '—',
+                      color: "sky",
+                      trend: overviewKpiStats.avgScore !== null
+                        ? `${ratingLabel(overviewKpiStats.avgScore, lang)} · ${lang === 'th' ? 'เต็ม 5.0' : '/ 5.0'}`
+                        : (lang === 'th' ? 'ยังไม่มีคะแนน' : 'No ratings yet'),
+                    },
+                    {
+                      label: lang === 'th' ? 'ครูต่างชาติที่ถูกประเมิน' : 'TEACHERS EVALUATED',
+                      value: overviewKpiStats.totalForeign > 0
+                        ? `${overviewKpiStats.evaluatedForeign}/${overviewKpiStats.totalForeign}`
+                        : `${overviewKpiStats.evaluatedForeign}`,
+                      color: "emerald",
+                      trend: overviewKpiStats.totalForeign > 0
+                        ? (overviewKpiStats.remainingForeign === 0
+                          ? (lang === 'th' ? 'ครบทุกคนแล้ว' : 'All evaluated')
+                          : (lang === 'th' ? `รอประเมินอีก ${overviewKpiStats.remainingForeign} คน` : `${overviewKpiStats.remainingForeign} not yet evaluated`))
+                        : (overviewKpiStats.evaluatedForeign > 0
+                          ? (lang === 'th' ? 'คนที่มีข้อมูลประเมิน' : 'Evaluated teachers')
+                          : (lang === 'th' ? 'ยังไม่มีข้อมูล' : 'No data yet')),
+                    },
                   ].map((stat, i) => (
                     <motion.div
                       key={i}
@@ -7149,14 +7260,14 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       className={cn(
                         "px-2.5 py-3 sm:px-4 sm:py-5 rounded-2xl flex flex-col items-center justify-between text-center gap-2 min-h-[140px] sm:min-h-[190px] lg:min-h-[210px] transition-all relative overflow-hidden border group hover:shadow-md",
                         stat.color === 'purple' ? "hover:border-purple-300" : stat.color === 'sky' ? "hover:border-sky-300" : "hover:border-emerald-300",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}
                     >
                       
                       <span className={cn("relative text-[8px] sm:text-[10px] font-bold uppercase tracking-wide sm:tracking-[0.16em] max-w-full truncate", stat.color === 'purple' ? "text-purple-500" : stat.color === 'sky' ? "text-sky-500" : "text-emerald-500")}>{stat.label}</span>
                       <motion.span
                         className={cn(
-                          "relative text-5xl sm:text-7xl lg:text-8xl font-extrabold leading-none tracking-tight tabular-nums",
+                          "relative text-[clamp(2.5rem,12vw,4rem)] sm:text-7xl md:text-[5.25rem] lg:text-8xl font-extrabold leading-none tracking-tighter tabular-nums",
                           stat.color === 'purple' ? (theme === 'dark' ? "text-purple-300" : "text-purple-900") :
                           stat.color === 'sky' ? (theme === 'dark' ? "text-sky-300" : "text-sky-900") :
                           (theme === 'dark' ? "text-emerald-300" : "text-emerald-900")
@@ -8918,7 +9029,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 1 - Total */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'การประเมินการปฏิบัติงานทั้งหมด' : 'Total Observations'}
@@ -8937,7 +9048,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 2 - Average Rating */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'คะแนนระดับการสอนเฉลี่ย' : 'Teaching Avg Rating'}
@@ -8961,7 +9072,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 3 - Top Foreign Teacher */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'ครูต่างชาติที่มีกิจกรรมสูงสุด' : 'Most Observed Teacher'}
@@ -8979,7 +9090,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 4 - Quality Level Distribution */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-purple-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'สัดส่วนประเมินการสอน' : 'Teaching Level Distribution'}
@@ -9015,7 +9126,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 1 - Total */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'จำนวนสะท้อนคิดสะสม' : 'Total Feedbacks'}
@@ -9034,7 +9145,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 2 - Average Rating */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'คะแนนความเข้าใจและความสุขเฉลี่ย' : 'Learning Avg Score'}
@@ -9058,7 +9169,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 3 - Top Foreign Teacher (Evaluated by Student) */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'วิชาที่มีกระแสสะท้อนคิดหลัก' : 'Most Active Subject'}
@@ -9076,7 +9187,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Stat Card 4 - Quality Level Distribution */}
                       <div className={cn(
                         "p-4 rounded-xl flex flex-col justify-between gap-2 min-h-[122px] transition-all relative border hover:border-emerald-500/30 hover:shadow-md",
-                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-slate-50/50 border-slate-100 shadow-sm"
+                        theme === 'dark' ? "bg-slate-950/40 border-slate-800" : "bg-white border-purple-100/80 shadow-sm"
                       )}>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">
                           {lang === 'th' ? 'สัดส่วนประเมินฝั่งผู้เรียน' : 'Learning Satisfaction Levels'}
