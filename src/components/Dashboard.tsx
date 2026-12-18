@@ -3913,7 +3913,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       return lang === 'th' ? `${diffHr} ชม.ที่แล้ว` : `${diffHr}h ago`;
     }
     const date = new Date(timestamp);
-    return date.toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
   };
 
   const [teacherData, setTeacherData] = useState<SpreadsheetData | null>(() => getLocalSheetCache(teacherId));
@@ -5017,7 +5017,7 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
       console.error("Refresh error:", err);
       setNotification({
         type: 'error',
-        text: lang === 'th' ? 'รีเฟรชข้อมูลล้มเหลว กรุณาลองใหม่อีกครั้ง' : 'Failed to synchronize latest data. Please try again.'
+        text: lang === 'th' ? 'รีเฟรชข้อมูลล้มเหลว กรุณาลองใหม่อีกครั้ง' : 'Failed to synchronise latest data. Please try again.'
       });
       setTimeout(() => setNotification(null), 3550);
     } finally {
@@ -6725,13 +6725,13 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
                 ? (theme === 'dark' ? "bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-500/30" : "bg-fuchsia-100/75 text-fuchsia-800 shadow-xs border border-fuchsia-200/70") 
                 : (theme === 'dark' ? "text-slate-400 hover:bg-slate-800 hover:text-fuchsia-300" : "text-slate-600 hover:bg-fuchsia-50/80 hover:text-fuchsia-700")
             )}
-            title={lang === 'th' ? 'ทำเนียบเกียรติยศครู' : 'Teacher Honor Board'}
+            title={lang === 'th' ? 'ทำเนียบเกียรติยศครู' : 'Teacher Honour Board'}
           >
             {!sidebarCollapsed && <div className={cn("w-1 h-3 lg:w-1.5 lg:h-4 rounded-full transition-all hidden sm:block", activeTab === 'honor' ? "bg-fuchsia-500" : "bg-transparent group-hover:bg-fuchsia-300")} />}
             <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-5 lg:h-5 shrink-0 text-fuchsia-500" />
             {!sidebarCollapsed && (
               <span className="text-[9px] md:text-xs lg:text-sm font-bold truncate tracking-tight hidden sm:block">
-                {lang === 'th' ? 'เกียรติยศครู' : 'Honor Board'}
+                {lang === 'th' ? 'เกียรติยศครู' : 'Honour Board'}
               </span>
             )}
           </button>
@@ -7215,7 +7215,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                 {isSyncing ? t.liveSyncing : t.liveSyncActive}
               </span>
               <span className="text-[8px] lg:text-[9px] opacity-75 hidden xl:inline border-l pl-1.5 border-emerald-200 dark:border-slate-800 font-mono font-medium">
-                {new Date(lastSyncChecked).toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                {new Date(lastSyncChecked).toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
             </div>
 
@@ -8593,7 +8593,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                           )}
                         >
                           <Sparkles className={cn("w-3.5 h-3.5 animate-pulse", isAiAnalyzing && "animate-spin")} />
-                          {isAiAnalyzing ? (lang === 'th' ? 'ระบบกำลังวิเคราะห์...' : 'Analyzing with AI...') : (lang === 'th' ? 'วิเคราะห์ด้วย AI' : 'Analyze with AI')}
+                          {isAiAnalyzing ? (lang === 'th' ? 'ระบบกำลังวิเคราะห์...' : 'Analysing with AI...') : (lang === 'th' ? 'วิเคราะห์ด้วย AI' : 'Analyse with AI')}
                         </button>
                       </div>
                     </div>
@@ -8656,7 +8656,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         )}
                       >
                         <Sparkles className={cn("w-3.5 h-3.5 animate-pulse", isAiAnalyzing && "animate-spin")} />
-                        {isAiAnalyzing ? (lang === 'th' ? 'ระบบกำลังวิเคราะห์...' : 'Analyzing with AI...') : (lang === 'th' ? 'วิเคราะห์ด้วย AI' : 'Analyze with AI')}
+                        {isAiAnalyzing ? (lang === 'th' ? 'ระบบกำลังวิเคราะห์...' : 'Analysing with AI...') : (lang === 'th' ? 'วิเคราะห์ด้วย AI' : 'Analyse with AI')}
                       </button>
                     </div>
 
@@ -8769,7 +8769,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                           <p className="text-[10px] mt-1.5 font-bold text-slate-400 leading-relaxed max-w-[340px]">
                             {lang === 'th' 
                               ? `กด "วิเคราะห์ด้วย AI" เพื่อดูจุดเด่นและคำแนะนำ · ${teacherCommentsForAI.length} ความคิดเห็น`
-                              : `Tap "Analyze with AI" for coaching insights · ${teacherCommentsForAI.length} comments`}
+                              : `Tap "Analyse with AI" for coaching insights · ${teacherCommentsForAI.length} comments`}
                           </p>
                         </div>
                       )}
@@ -10067,7 +10067,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                               Knight
                             </p>
                             <p className={cn("text-[9.5px]/none mt-1.5 truncate font-bold text-slate-400 dark:text-slate-500")}>
-                              <span className="sm:hidden">{lang === 'th' ? 'อัศวินผู้รักงานนิเทศ' : 'Standards guardian'}</span><span className="hidden sm:inline">{lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honorable evaluator protecting standards'}</span>
+                              <span className="sm:hidden">{lang === 'th' ? 'อัศวินผู้รักงานนิเทศ' : 'Standards guardian'}</span><span className="hidden sm:inline">{lang === 'th' ? 'อัศวินวิชาการ มีใจรักงานนิเทศก์' : 'Honourable evaluator protecting standards'}</span>
                             </p>
                           </div>
                         </div>
@@ -10096,7 +10096,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                     )}>
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <h3 className={cn("text-[10px] sm:text-sm font-black uppercase tracking-wider", theme === 'dark' ? "text-white" : "text-purple-950")}>
-                          {lang === 'th' ? 'อันดับสุดยอดครูนิเทศก์การจัดกิจกรรมการเรียนรู้' : 'Honorable Leaderboard & Rankings'}
+                          {lang === 'th' ? 'อันดับสุดยอดครูนิเทศก์การจัดกิจกรรมการเรียนรู้' : 'Honourable Leaderboard & Rankings'}
                         </h3>
                         <span className="text-[7.5px] sm:text-[8.5px] font-black px-2 py-0.5 sm:px-2.5 sm:py-1 bg-fuchsia-500/10 text-fuchsia-500 rounded-full border border-fuchsia-500/20 uppercase tracking-widest self-start">
                           {lang === 'th' ? 'อัปเดตแบบเรียลไทม์' : 'Live spreadsheet synced'}
@@ -11035,7 +11035,7 @@ className={cn(
           )}
         >
           <Award className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'เกียรติยศ' : 'Honor'}</span>
+          <span className="text-[10px] tracking-tight font-black truncate max-w-full px-0.5">{lang === 'th' ? 'เกียรติยศ' : 'Honour'}</span>
           {showMdTabs && activeTab === 'honor' && !showMoreMobileMenu && (
             <motion.div layoutId="mobileTabIndicator" className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-fuchsia-500 dark:bg-fuchsia-400" />
           )}
@@ -11176,7 +11176,7 @@ tile({ key: 'attend', icon: UserCheck, ic: 'text-emerald-500', label: th ? 'เ�
 tile({ key: 'today', icon: CheckCircle2, ic: 'text-sky-500', label: th ? 'งานวันนี้' : 'Today', on: "bg-sky-500/12 border-sky-400/35 text-sky-700 dark:text-sky-300 shadow-xs", active: activeTab === 'today', run: () => setActiveTab('today') }),
 tile({ key: 'cal', icon: Calendar, ic: 'text-emerald-500', label: th ? 'ปฏิทิน' : 'Calendar', on: "bg-emerald-500/12 border-emerald-400/35 text-emerald-700 dark:text-emerald-300 shadow-xs", active: activeTab === 'calendar', run: () => setActiveTab('calendar') })] },
 { key: 'act', title: th ? 'กิจกรรม' : 'Activities', nodes: [
-tile({ key: 'honor', icon: Award, ic: 'text-fuchsia-500', label: th ? 'เกียรติยศ' : 'Honor', on: "bg-fuchsia-500/12 border-fuchsia-400/35 text-fuchsia-700 dark:text-fuchsia-300 shadow-xs", active: activeTab === 'honor', run: () => setActiveTab('honor') }),
+tile({ key: 'honor', icon: Award, ic: 'text-fuchsia-500', label: th ? 'เกียรติยศ' : 'Honour', on: "bg-fuchsia-500/12 border-fuchsia-400/35 text-fuchsia-700 dark:text-fuchsia-300 shadow-xs", active: activeTab === 'honor', run: () => setActiveTab('honor') }),
 tile({ key: 'fun', icon: Gamepad2, ic: 'text-teal-500', label: th ? 'บันเทิง' : 'Fun', on: "bg-teal-500/12 border-teal-400/35 text-teal-700 dark:text-teal-300 shadow-xs", active: activeTab === 'fun', run: () => setActiveTab('fun') })] },
 ...(admin ? [{ key: 'sys', title: th ? 'ระบบ (แอดมิน)' : 'System (admin)', span2: true, nodes: [
 tile({ key: 'tools', icon: FolderOpen, ic: 'text-indigo-500', label: th ? 'เครื่องมือครู' : 'Toolbox', on: "bg-indigo-500/12 border-indigo-400/35 text-indigo-700 dark:text-indigo-300 shadow-xs", active: activeTab === 'toolbox', run: () => setActiveTab('toolbox') }),
