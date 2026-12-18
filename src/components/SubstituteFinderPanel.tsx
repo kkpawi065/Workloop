@@ -25,6 +25,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -38,6 +39,8 @@ import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { requestExport, rowsToXlsxBlob } from '../lib/exporter';
 import { isAdminEmail } from '../constants/access';
 import { cn } from '../lib/utils';
+import SectionBackupHistoryBar, { type HistoryRecord } from './SectionBackupHistoryBar';
+import { appendBackupRows, formatBackupTimestamp } from '../lib/backupSheetService';
 
 export interface SubScheduleItem {
   day: string;
@@ -86,6 +89,8 @@ interface SubstituteFinderPanelProps {
   semesterId: string;
   lang: 'th' | 'en';
   theme: 'light' | 'dark';
+  accessToken?: string | null;
+  user?: any;
 }
 
 const SEMESTER_PATTERN = /^[0-9]{4}-[1-9]$/;
@@ -209,6 +214,8 @@ export default function SubstituteFinderPanel({
   semesterId,
   lang,
   theme,
+  accessToken,
+  user: propUser,
 }: SubstituteFinderPanelProps) {
   const th = lang === 'th';
   const dark = theme === 'dark';
@@ -578,6 +585,27 @@ export default function SubstituteFinderPanel({
           updatedAt: serverTimestamp(),
         });
       }
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'substitute_assignments', [
+          [
+            formatBackupTimestamp(),
+            safeSemesterId,
+            leaveDate,
+            (DAY_INDEX_TO_TH[leaveWeekdayIdx] || item.day || '').slice(0, 32),
+            String(item.period || ''),
+            item.timeRange || '',
+            selectedAbsentTeacher,
+            cleanSub,
+            item.subjectCode || '',
+            item.subject || '',
+            item.classLevel || '',
+            item.room || '',
+            reasonText,
+            'assigned',
+            leaveNotes.trim(),
+          ],
+        ]);
+      }
       showToast(
         th
           ? `จัด ${cleanSub} สอนแทนคาบ ${item.period} แล้ว`
@@ -603,6 +631,27 @@ export default function SubstituteFinderPanel({
         status,
         updatedAt: serverTimestamp(),
       });
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'substitute_assignments', [
+          [
+            formatBackupTimestamp(),
+            rec.semesterId || safeSemesterId,
+            rec.date,
+            rec.day || '',
+            rec.period || '',
+            rec.timeRange || '',
+            rec.absentTeacher || '',
+            rec.substituteTeacher || '',
+            rec.subjectCode || '',
+            rec.subject || '',
+            rec.classLevel || '',
+            rec.room || '',
+            rec.reason || '',
+            status,
+            rec.notes || '',
+          ],
+        ]);
+      }
       showToast(th ? 'อัปเดตสถานะแล้ว' : 'Status updated');
     } catch (err) {
       console.error('Failed updating substitute status:', err);
@@ -782,8 +831,84 @@ export default function SubstituteFinderPanel({
     return dark ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-600';
   };
 
+  const mapSubAssignmentToHistory = (r: SubstituteAssignmentRecord): HistoryRecord => {
+    const statusLabel =
+      r.status === 'completed'
+        ? th
+          ? 'สอนแทนแล้ว'
+          : 'Completed'
+        : r.status === 'cancelled'
+        ? th
+          ? 'ยกเลิก'
+          : 'Cancelled'
+        : th
+        ? 'มอบหมายแล้ว'
+        : 'Assigned';
+    return {
+      id: r.id,
+      date: r.date || '',
+      semester: r.semesterId,
+      person: r.absentTeacher || r.substituteTeacher,
+      status: r.status,
+      statusLabel,
+      title: `${r.absentTeacher} → ${r.substituteTeacher} (${th ? 'คาบ' : 'P'}${r.period})`,
+      detail: [r.reason, r.notes].filter(Boolean).join(' · '),
+      columns: [
+        { label: th ? 'ครูสอนแทน' : 'Substitute', value: r.substituteTeacher || '—' },
+        { label: th ? 'ชั้น/ห้อง' : 'Class/Room', value: [r.classLevel, r.room].filter(Boolean).join(' · ') || '—' },
+        { label: th ? 'วิชา' : 'Subject', value: [r.subjectCode, r.subject].filter(Boolean).join(' ') || '—' },
+        { label: th ? 'เวลา' : 'Time', value: r.timeRange || '—' },
+      ],
+      backupRowWithoutTimestamp: [
+        r.semesterId || '',
+        r.date || '',
+        r.day || '',
+        r.period || '',
+        r.timeRange || '',
+        r.absentTeacher || '',
+        r.substituteTeacher || '',
+        r.subjectCode || '',
+        r.subject || '',
+        r.classLevel || '',
+        r.room || '',
+        r.reason || '',
+        r.status || 'assigned',
+        r.notes || '',
+      ],
+    };
+  };
+
+  const subHistoryRecords = useMemo(
+    () => assignments.map(mapSubAssignmentToHistory),
+    [assignments, th]
+  );
+
+  const loadAllSubHistory = async (): Promise<HistoryRecord[]> => {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'substitute_assignments'), where('semesterId', '>=', '2500-1'), limit(300))
+      );
+      return snap.docs
+        .map((d) => mapSubAssignmentToHistory({ id: d.id, ...(d.data() as Omit<SubstituteAssignmentRecord, 'id'>) }))
+        .sort((a, b) => b.date.localeCompare(a.date));
+    } catch (err) {
+      console.error('Failed loading full substitute history:', err);
+      return subHistoryRecords;
+    }
+  };
+
   return (
     <div className="flex flex-col gap-3.5 sm:gap-5 text-left pb-8">
+      <SectionBackupHistoryBar
+        sectionKey="substitute_assignments"
+        records={subHistoryRecords}
+        loadAllHistory={loadAllSubHistory}
+        accessToken={accessToken}
+        user={propUser || currentUser}
+        lang={lang}
+        theme={theme}
+        onNotify={showToast}
+      />
       {/* Header Banner */}
       <div className={cn('p-4 sm:p-6 rounded-2xl sm:rounded-[2rem] border flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-4', cardCls)}>
         <div className="flex items-center gap-3 min-w-0">

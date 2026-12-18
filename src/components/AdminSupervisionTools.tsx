@@ -22,6 +22,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -36,6 +37,8 @@ import { isAdminEmail } from '../constants/access';
 import { appendSpreadsheetData } from '../services/sheetsService';
 import { MiniDatePicker } from './FloatingBubbles';
 import { cleanForeignName, nameKey, parseRating } from './ReportPanel';
+import SectionBackupHistoryBar, { type HistoryRecord } from './SectionBackupHistoryBar';
+import { appendBackupRows, formatBackupTimestamp } from '../lib/backupSheetService';
 
 export interface QuickEvalPrefill {
   teacherName: string;
@@ -417,6 +420,25 @@ export function AdminQuickEvaluationForm({
 
       await setDoc(doc(db, 'quick_evaluations', evalId), payload);
 
+      // Non-blocking auto-backup to linked backup Google Sheet
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'quick_evaluations', [
+          [
+            formatBackupTimestamp(),
+            payload.semesterId,
+            payload.date,
+            payload.period,
+            payload.teacherName,
+            payload.classroom,
+            payload.subject,
+            payload.evaluatorName,
+            payload.avgScore.toFixed(2),
+            payload.comment,
+            payload.syncedToSheet ? 'Yes' : 'No',
+          ],
+        ]);
+      }
+
       // If launched from a planned supervision slot, mark that plan as completed automatically
       if (prefill?.planId) {
         try {
@@ -472,8 +494,63 @@ export function AdminQuickEvaluationForm({
       : 'bg-slate-50 border-slate-200 text-slate-800 focus:border-purple-400 focus:bg-white'
   );
 
+  const mapQuickEvalToHistory = (ev: QuickEvalRecord): HistoryRecord => ({
+    id: ev.id,
+    date: ev.date || '',
+    semester: ev.semesterId,
+    person: ev.teacherName,
+    status: ev.syncedToSheet ? 'synced' : 'app_only',
+    statusLabel: ev.syncedToSheet ? (th ? 'ซิงก์ลงชีตแล้ว' : 'Synced') : th ? 'ในแอป' : 'App Only',
+    title: `${ev.teacherName} (${ev.avgScore.toFixed(2)}/5)`,
+    detail: ev.comment || '',
+    columns: [
+      { label: th ? 'คาบ' : 'Period', value: ev.period || '—' },
+      { label: th ? 'ห้อง' : 'Class', value: ev.classroom || '—' },
+      { label: th ? 'วิชา' : 'Subject', value: ev.subject || '—' },
+      { label: th ? 'ผู้นิเทศ' : 'Evaluator', value: ev.evaluatorName || '—' },
+    ],
+    backupRowWithoutTimestamp: [
+      ev.semesterId || '',
+      ev.date || '',
+      ev.period || '',
+      ev.teacherName || '',
+      ev.classroom || '',
+      ev.subject || '',
+      ev.evaluatorName || '',
+      ev.avgScore.toFixed(2),
+      ev.comment || '',
+      ev.syncedToSheet ? 'Yes' : 'No',
+    ],
+  });
+
+  const quickEvalHistoryRecords = useMemo(
+    () => recentEvals.map(mapQuickEvalToHistory),
+    [recentEvals, th]
+  );
+
+  const loadAllQuickEvalHistory = async (): Promise<HistoryRecord[]> => {
+    try {
+      const snap = await getDocs(query(collection(db, 'quick_evaluations'), limit(300)));
+      return snap.docs
+        .map((d) => mapQuickEvalToHistory({ id: d.id, ...(d.data() as Omit<QuickEvalRecord, 'id'>) }))
+        .sort((a, b) => b.date.localeCompare(a.date));
+    } catch (err) {
+      console.error('Failed loading full quick evaluation history:', err);
+      return quickEvalHistoryRecords;
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
+      <SectionBackupHistoryBar
+        sectionKey="quick_evaluations"
+        records={quickEvalHistoryRecords}
+        loadAllHistory={loadAllQuickEvalHistory}
+        accessToken={accessToken}
+        user={user}
+        lang={lang === 'en' ? 'en' : 'th'}
+        theme={dark ? 'dark' : 'light'}
+      />
       <form onSubmit={handleSubmit} className={cn('rounded-2xl sm:rounded-3xl border p-4 sm:p-6 space-y-5', cardCls)}>
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -787,6 +864,7 @@ export function AdminSupervisionCoveragePlanner({
   theme,
   lang,
   user,
+  accessToken,
   onStartQuickEval,
 }: {
   teacherData: { values?: any[][] } | null;
@@ -796,6 +874,7 @@ export function AdminSupervisionCoveragePlanner({
   theme: string;
   lang: string;
   user: any;
+  accessToken?: string | null;
   onStartQuickEval?: (prefill: QuickEvalPrefill) => void;
 }) {
   const th = lang === 'th';
@@ -940,7 +1019,7 @@ export function AdminSupervisionCoveragePlanner({
     try {
       const picked = planningSlots[selectedSlotIdx];
       const planId = makeDocId('plan');
-      await setDoc(doc(db, 'supervision_plans', planId), {
+      const planPayload = {
         semesterId: semId,
         teacherKey: planningTeacher.key.slice(0, 120),
         teacherName: planningTeacher.name.slice(0, 120),
@@ -953,11 +1032,31 @@ export function AdminSupervisionCoveragePlanner({
         subject: (picked?.subject || '').slice(0, 120),
         supervisorName: (supervisorName.trim() || 'Admin').slice(0, 120),
         notes: planNotes.trim().slice(0, 500),
-        status: 'planned',
+        status: 'planned' as const,
         createdBy: user.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      await setDoc(doc(db, 'supervision_plans', planId), planPayload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'supervision_plans', [
+          [
+            formatBackupTimestamp(),
+            planPayload.semesterId,
+            planPayload.targetDate,
+            planPayload.day,
+            planPayload.period,
+            planPayload.timeSlot,
+            planPayload.teacherName,
+            planPayload.classroom,
+            planPayload.room,
+            planPayload.subject,
+            planPayload.supervisorName,
+            planPayload.status,
+            planPayload.notes,
+          ],
+        ]);
+      }
       setPlanningTeacher(null);
       setPlanNotes('');
       setSelectedSlotIdx(0);
@@ -987,12 +1086,77 @@ export function AdminSupervisionCoveragePlanner({
     }
   };
 
+  const mapPlanToHistory = (p: SupervisionPlanRecord): HistoryRecord => ({
+    id: p.id,
+    date: p.targetDate || '',
+    semester: p.semesterId,
+    person: p.teacherName,
+    status: p.status,
+    statusLabel:
+      p.status === 'completed'
+        ? th
+          ? 'นิเทศแล้ว'
+          : 'Completed'
+        : p.status === 'cancelled'
+        ? th
+          ? 'ยกเลิก'
+          : 'Cancelled'
+        : th
+        ? 'นัดไว้แล้ว'
+        : 'Planned',
+    title: `${p.teacherName} (${th ? 'คาบ' : 'P'}${p.period || '-'})`,
+    detail: p.notes || '',
+    columns: [
+      { label: th ? 'วัน/เวลา' : 'Day/Time', value: [p.day, p.timeSlot].filter(Boolean).join(' · ') || '—' },
+      { label: th ? 'ชั้น/ห้อง' : 'Class/Room', value: [p.classroom, p.room].filter(Boolean).join(' · ') || '—' },
+      { label: th ? 'วิชา' : 'Subject', value: p.subject || '—' },
+      { label: th ? 'ผู้นิเทศ' : 'Supervisor', value: p.supervisorName || '—' },
+    ],
+    backupRowWithoutTimestamp: [
+      p.semesterId || '',
+      p.targetDate || '',
+      p.day || '',
+      p.period || '',
+      p.timeSlot || '',
+      p.teacherName || '',
+      p.classroom || '',
+      p.room || '',
+      p.subject || '',
+      p.supervisorName || '',
+      p.status || 'planned',
+      p.notes || '',
+    ],
+  });
+
+  const planHistoryRecords = plans.map(mapPlanToHistory);
+
+  const loadAllPlanHistory = async (): Promise<HistoryRecord[]> => {
+    try {
+      const snap = await getDocs(query(collection(db, 'supervision_plans'), limit(300)));
+      return snap.docs
+        .map((d) => mapPlanToHistory({ id: d.id, ...(d.data() as Omit<SupervisionPlanRecord, 'id'>) }))
+        .sort((a, b) => b.date.localeCompare(a.date));
+    } catch (err) {
+      console.error('Failed loading full supervision plan history:', err);
+      return planHistoryRecords;
+    }
+  };
+
   const cardCls = dark
     ? 'bg-slate-900 border-slate-800 text-slate-100'
     : 'bg-white border-purple-100 text-slate-900 shadow-xs';
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBackupHistoryBar
+        sectionKey="supervision_plans"
+        records={planHistoryRecords}
+        loadAllHistory={loadAllPlanHistory}
+        accessToken={accessToken}
+        user={user}
+        lang={lang === 'en' ? 'en' : 'th'}
+        theme={dark ? 'dark' : 'light'}
+      />
       {/* Header & Controls */}
       <div className={cn('rounded-2xl sm:rounded-3xl border p-4 sm:p-6 space-y-4', cardCls)}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

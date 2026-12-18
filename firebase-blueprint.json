@@ -245,6 +245,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sharedDocUrl", "sharedDocLabel", "updatedBy", "updatedAt"]
+    },
+    "backup_setting": {
+      "title": "Master Google Sheet Backup Settings",
+      "description": "Shared master Google Spreadsheet ID and URL for backing up all in-app data-entry forms, managed by admins.",
+      "type": "object",
+      "properties": {
+        "spreadsheetId": { "type": "string", "minLength": 10, "maxLength": 120, "pattern": "^[A-Za-z0-9_-]{10,120}$" },
+        "spreadsheetUrl": { "type": "string", "maxLength": 500, "pattern": "^https://docs[.]google[.]com/spreadsheets/d/[A-Za-z0-9_-]+.*$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spreadsheetId", "spreadsheetUrl", "title", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -299,6 +312,10 @@
     "worklog_settings/{settingId}": {
       "schema": "worklog_setting",
       "description": "Shared department Google Sheet/Docs/Form link settings for Monthly Work Log (default doc)."
+    },
+    "backup_settings/{settingId}": {
+      "schema": "backup_setting",
+      "description": "Shared master Google Sheet backup configuration for all data-entry sections (default doc)."
     }
   }
 }

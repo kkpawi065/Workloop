@@ -110,8 +110,11 @@ import { cn, cleanSemesterText } from '../lib/utils';
 
 import { translations, Language } from '../constants/translations';
 import WorkLoopLoader from './WorkLoopLoader';
+import { isBootSplashVisible, dismissBootSplash } from '../lib/bootSplash';
 import ScheduleViewer from './ScheduleViewer';
 import CandyScrollbarPlayground from './CandyScrollbarPlayground';
+import SectionBackupHistoryBar, { type HistoryRecord } from './SectionBackupHistoryBar';
+import { appendBackupRows, formatBackupTimestamp } from '../lib/backupSheetService';
 import AIChatbot from './AIChatbot';
 import ManageSemestersModal from './ManageSemestersModal';
 import TeacherCareHub from './TeacherCareHub';
@@ -1875,7 +1878,7 @@ function EventLinkChips({ links, dark }: { links?: SchoolEventLink[]; dark: bool
   );
 }
 
-function SchoolEventForm({ initial, theme, lang, user, onClose }: { initial: SchoolEvent | null; theme: string; lang: string; user: any; onClose: () => void }) {
+function SchoolEventForm({ initial, theme, lang, user, accessToken, onClose }: { initial: SchoolEvent | null; theme: string; lang: string; user: any; accessToken?: string | null; onClose: () => void }) {
   const th = lang === 'th';
   const dark = theme === 'dark';
   const [title, setTitle] = useState<string>(initial?.title || '');
@@ -1906,6 +1909,18 @@ function SchoolEventForm({ initial, theme, lang, user, onClose }: { initial: Sch
     try {
       if (initial) await setDoc(doc(db, 'school_events', initial.id), payload);
       else await addDoc(collection(db, 'school_events'), payload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'school_events', [
+          [
+            formatBackupTimestamp(),
+            payload.date,
+            payload.endDate || '',
+            payload.category,
+            payload.title,
+            payload.note || '',
+          ],
+        ]);
+      }
       onClose();
     } catch (e: any) {
       setBusy(false);
@@ -1983,7 +1998,7 @@ function SchoolEventForm({ initial, theme, lang, user, onClose }: { initial: Sch
   );
 }
 
-function SchoolCalendarPanel({ events, error, theme, lang, admin, user }: { events: SchoolEvent[]; error: boolean; theme: string; lang: string; admin: boolean; user: any }) {
+function SchoolCalendarPanel({ events, error, theme, lang, admin, user, accessToken }: { events: SchoolEvent[]; error: boolean; theme: string; lang: string; admin: boolean; user: any; accessToken?: string | null }) {
   const th = lang === 'th';
   const dark = theme === 'dark';
   const today = ymdLocal();
@@ -1994,7 +2009,7 @@ function SchoolCalendarPanel({ events, error, theme, lang, admin, user }: { even
   const upcoming = events.filter((e) => (e.endDate || e.date) >= today);
   const past = events.filter((e) => (e.endDate || e.date) < today).slice().reverse();
   const months = Array.from(new Set(upcoming.map((e) => e.date.slice(0, 7))));
-  const card = cn("rounded-2xl border p-3 sm:p-4 text-left", dark ? "bg-slate-900/60 border-white/5" : "bg-white/70 border-white/70 shadow-sm");
+  const card = cn("rounded-2xl p-3 sm:p-4 text-left", dark ? "border bg-slate-900/60 border-white/5" : "border-[2.5px] border-white bg-white/70 shadow-sm");
 
   const remove = async (id: string) => {
     setDelErr(null);
@@ -2041,6 +2056,34 @@ function SchoolCalendarPanel({ events, error, theme, lang, admin, user }: { even
     );
   };
 
+  const eventHistoryRecords = useMemo<HistoryRecord[]>(
+    () =>
+      events.map((e) => {
+        const cat = EVENT_CATS[e.category] || EVENT_CATS.other;
+        const isPastEv = (e.endDate || e.date) < today;
+        return {
+          id: e.id,
+          date: e.date,
+          status: e.category,
+          statusLabel: th ? cat.th : cat.en,
+          title: e.title,
+          detail: e.note || '',
+          columns: [
+            { label: th ? 'ถึงวันที่' : 'Until', value: e.endDate || '—' },
+            { label: th ? 'สถานะเวลา' : 'Timeline', value: isPastEv ? (th ? 'ผ่านมาแล้ว' : 'Past') : th ? 'กำลังจะมาถึง' : 'Upcoming' },
+          ],
+          backupRowWithoutTimestamp: [
+            e.date || '',
+            e.endDate || '',
+            th ? cat.th : cat.en,
+            e.title || '',
+            e.note || '',
+          ],
+        };
+      }),
+    [events, today, th]
+  );
+
   return (
     <div className="flex flex-col gap-4 text-left">
       <div className={cn("rounded-2xl sm:rounded-[2rem] border p-4 sm:p-5 flex items-center justify-between gap-3", dark ? "bg-slate-900 border-slate-800" : "bg-white border-emerald-100/80 shadow-sm")}>
@@ -2059,6 +2102,14 @@ function SchoolCalendarPanel({ events, error, theme, lang, admin, user }: { even
           <button type="button" onClick={() => setEditing('new')} className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-black text-white bg-emerald-600 hover:bg-emerald-700 shrink-0 shadow-xs transition-colors cursor-pointer">+ {th ? 'เพิ่มรายการ' : 'Add item'}</button>
         )}
       </div>
+      <SectionBackupHistoryBar
+        sectionKey="school_events"
+        records={eventHistoryRecords}
+        accessToken={accessToken}
+        user={user}
+        lang={lang === 'en' ? 'en' : 'th'}
+        theme={dark ? 'dark' : 'light'}
+      />
       {error && <div className={cn("text-xs font-bold px-3 py-2 rounded-xl border", dark ? "bg-rose-500/15 border-rose-500/30 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-700")}>{th ? 'ยังโหลดข้อมูลปฏิทินไม่ได้' : 'Could not load the calendar yet'}</div>}
       {delErr && <div className={cn("text-xs font-bold px-3 py-2 rounded-xl border", dark ? "bg-rose-500/15 border-rose-500/30 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-700")}>{delErr}</div>}
       {upcoming.length === 0 && !error && (
@@ -2080,7 +2131,7 @@ function SchoolCalendarPanel({ events, error, theme, lang, admin, user }: { even
           {showPast && past.map((e) => renderItem(e, true))}
         </div>
       )}
-      {editing && <SchoolEventForm initial={editing === 'new' ? null : editing} theme={theme} lang={lang} user={user} onClose={() => setEditing(null)} />}
+      {editing && <SchoolEventForm initial={editing === 'new' ? null : editing} theme={theme} lang={lang} user={user} accessToken={accessToken} onClose={() => setEditing(null)} />}
     </div>
   );
 }
@@ -2322,7 +2373,7 @@ function adminFieldCls(dark: boolean) {
   return {
     inputCls: cn("w-full px-3 py-2 rounded-xl border text-sm font-medium outline-none", dark ? "bg-slate-950 border-slate-700 text-slate-100 focus:border-purple-400" : "bg-white border-purple-200 text-purple-950 focus:border-purple-500"),
     labelCls: cn("block text-[11px] font-black uppercase tracking-wider mb-1", dark ? "text-slate-400" : "text-purple-500"),
-    card: cn("rounded-2xl border p-3 sm:p-4 text-left", dark ? "bg-slate-900/60 border-white/5" : "bg-white/70 border-white/70 shadow-sm"),
+    card: cn("rounded-2xl p-3 sm:p-4 text-left", dark ? "border bg-slate-900/60 border-white/5" : "border-[2.5px] border-white bg-white/70 shadow-sm"),
     errCls: cn("text-xs font-bold px-3 py-2 rounded-xl border", dark ? "bg-rose-500/15 border-rose-500/30 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-700"),
     primary: "px-4 py-2 rounded-xl text-sm font-black text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-60",
     ghost: cn("px-3 py-2 rounded-xl text-sm font-bold", dark ? "text-slate-300 hover:bg-slate-800" : "text-slate-600 hover:bg-purple-50"),
@@ -2484,7 +2535,7 @@ const LIB_CATS: { k: string; th: string; en: string }[] = [
 ];
 const LIB_LEVELS = ['ทุกระดับ', 'ม.1', 'ม.2', 'ม.3', 'ม.4', 'ม.5', 'ม.6'];
 
-function AdminDocLibrary({ theme, lang, user, fixedCat }: { theme: string; lang: string; user: any; fixedCat?: string }) {
+function AdminDocLibrary({ theme, lang, user, fixedCat, accessToken }: { theme: string; lang: string; user: any; fixedCat?: string; accessToken?: string | null }) {
   const th = lang === 'th';
   const dark = theme === 'dark';
   const { inputCls, labelCls, card, errCls, primary, ghost } = adminFieldCls(dark);
@@ -2539,8 +2590,44 @@ function AdminDocLibrary({ theme, lang, user, fixedCat }: { theme: string; lang:
 
   const chip = (active: boolean) => cn("px-2.5 py-1 rounded-lg border text-xs font-bold", active ? "bg-purple-600 border-purple-600 text-white" : (dark ? "border-slate-700 text-slate-300" : "border-purple-200 text-purple-700"));
 
+  const libHistoryRecords = useMemo<HistoryRecord[]>(
+    () =>
+      items.map((x) => {
+        const cat = LIB_CATS.find((c) => c.k === x.category) || LIB_CATS[4];
+        const firstUrl = x.links?.[0]?.url || '';
+        return {
+          id: x.id,
+          date: ymdLocal(),
+          status: x.category,
+          statusLabel: th ? cat.th : cat.en,
+          title: x.title,
+          detail: [x.tags, x.note].filter(Boolean).join(' · '),
+          columns: [
+            { label: th ? 'ระดับชั้น' : 'Level', value: x.level || '—' },
+            { label: th ? 'ลิงก์' : 'Link', value: firstUrl || '—' },
+          ],
+          backupRowWithoutTimestamp: [
+            th ? cat.th : cat.en,
+            x.title || '',
+            (x.links || []).map((l) => l.url).join(' | '),
+            [x.level, x.tags, x.note].filter(Boolean).join(' · '),
+          ],
+        };
+      }),
+    [items, th]
+  );
+
   return (
     <div className="flex flex-col gap-3">
+      <SectionBackupHistoryBar
+        sectionKey="doc_library"
+        records={libHistoryRecords}
+        accessToken={accessToken}
+        user={user}
+        lang={lang === 'en' ? 'en' : 'th'}
+        theme={dark ? 'dark' : 'light'}
+        compact
+      />
       <div className="flex items-center gap-2">
         <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={th ? 'ค้นหาชื่อ / หัวข้อ / แท็ก' : 'Search title / tags'} />
         <button type="button" onClick={() => setEditing('new')} className={cn(primary, "shrink-0")}>+ {th ? 'เพิ่ม' : 'Add'}</button>
@@ -2582,12 +2669,12 @@ function AdminDocLibrary({ theme, lang, user, fixedCat }: { theme: string; lang:
           </div>
         );
       })}
-      {editing && <AdminLibraryForm initial={editing === 'new' ? null : editing} dark={dark} th={th} user={user} onClose={() => setEditing(null)} ghost={ghost} fixedCat={fixedCat} />}
+      {editing && <AdminLibraryForm initial={editing === 'new' ? null : editing} dark={dark} th={th} user={user} accessToken={accessToken} onClose={() => setEditing(null)} ghost={ghost} fixedCat={fixedCat} />}
     </div>
   );
 }
 
-function AdminLibraryForm({ initial, dark, th, user, onClose, ghost, fixedCat }: { initial: LibItem | null; dark: boolean; th: boolean; user: any; onClose: () => void; ghost: string; fixedCat?: string }) {
+function AdminLibraryForm({ initial, dark, th, user, accessToken, onClose, ghost, fixedCat }: { initial: LibItem | null; dark: boolean; th: boolean; user: any; accessToken?: string | null; onClose: () => void; ghost: string; fixedCat?: string }) {
   const { inputCls, labelCls, errCls, primary } = adminFieldCls(dark);
   const [title, setTitle] = useState<string>(initial?.title || '');
   const [category, setCategory] = useState<string>(initial?.category || fixedCat || 'lesson');
@@ -2609,6 +2696,18 @@ function AdminLibraryForm({ initial, dark, th, user, onClose, ghost, fixedCat }:
     try {
       if (initial) await setDoc(doc(db, 'doc_library', initial.id), payload);
       else await addDoc(collection(db, 'doc_library'), payload);
+      if (accessToken) {
+        const catObj = LIB_CATS.find((c) => c.k === category);
+        void appendBackupRows(accessToken, 'doc_library', [
+          [
+            formatBackupTimestamp(),
+            catObj ? (th ? catObj.th : catObj.en) : category,
+            payload.title,
+            cl.list.map((l) => l.url).join(' | '),
+            [level, payload.tags, payload.note].filter(Boolean).join(' · '),
+          ],
+        ]);
+      }
       onClose();
     } catch {
       setBusy(false);
@@ -2857,7 +2956,7 @@ function AdminHours({ scheduleData, theme, lang }: { scheduleData: any; theme: s
 
 type SubItem = { id: string; date: string; period: string; room: string; absent: string; sub: string; reason: string; note?: string; links?: AdminLink[] };
 
-function AdminSubLog({ scheduleData, theme, lang, user }: { scheduleData: any; theme: string; lang: string; user: any }) {
+function AdminSubLog({ scheduleData, theme, lang, user, accessToken }: { scheduleData: any; theme: string; lang: string; user: any; accessToken?: string | null }) {
   const th = lang === 'th';
   const dark = theme === 'dark';
   const { inputCls, labelCls, card, errCls, primary, ghost, outline } = adminFieldCls(dark);
@@ -2921,8 +3020,42 @@ function AdminSubLog({ scheduleData, theme, lang, user }: { scheduleData: any; t
     else requestExport({ filename: base + '.csv', blob: rowsToCsvBlob(rowsOut), title, previewRows: rowsOut, note: month });
   };
 
+  const subLogHistoryRecords = useMemo<HistoryRecord[]>(
+    () =>
+      items.map((x) => ({
+        id: x.id,
+        date: x.date,
+        person: x.absent || x.sub,
+        title: `${x.absent || '-'} → ${x.sub || '-'}${x.period ? ` (${th ? 'คาบ' : 'P'}${x.period})` : ''}`,
+        detail: [x.reason, x.note].filter(Boolean).join(' · '),
+        columns: [
+          { label: th ? 'คาบ' : 'Period', value: x.period || '—' },
+          { label: th ? 'ห้อง' : 'Class', value: x.room || '—' },
+          { label: th ? 'ครูสอนแทน' : 'Substitute', value: x.sub || '—' },
+        ],
+        backupRowWithoutTimestamp: [
+          x.date || '',
+          x.period || '',
+          x.room || '',
+          x.absent || '',
+          x.sub || '',
+          [x.reason, x.note].filter(Boolean).join(' · '),
+        ],
+      })),
+    [items, th]
+  );
+
   return (
     <div className="flex flex-col gap-3">
+      <SectionBackupHistoryBar
+        sectionKey="sub_log"
+        records={subLogHistoryRecords}
+        accessToken={accessToken}
+        user={user}
+        lang={lang === 'en' ? 'en' : 'th'}
+        theme={dark ? 'dark' : 'light'}
+        compact
+      />
       <div className="flex items-end gap-2">
         <div className="flex-1">
           <label className={labelCls}>{th ? 'เดือน' : 'Month'}</label>
@@ -2972,12 +3105,12 @@ function AdminSubLog({ scheduleData, theme, lang, user }: { scheduleData: any; t
           </div>
         </div>
       ))}
-      {editing && <AdminSubForm initial={editing === 'new' ? null : editing} names={names} dark={dark} th={th} user={user} onClose={() => setEditing(null)} ghost={ghost} />}
+      {editing && <AdminSubForm initial={editing === 'new' ? null : editing} names={names} dark={dark} th={th} user={user} accessToken={accessToken} onClose={() => setEditing(null)} ghost={ghost} />}
     </div>
   );
 }
 
-function AdminSubForm({ initial, names, dark, th, user, onClose, ghost }: { initial: SubItem | null; names: string[]; dark: boolean; th: boolean; user: any; onClose: () => void; ghost: string }) {
+function AdminSubForm({ initial, names, dark, th, user, accessToken, onClose, ghost }: { initial: SubItem | null; names: string[]; dark: boolean; th: boolean; user: any; accessToken?: string | null; onClose: () => void; ghost: string }) {
   const { inputCls, labelCls, errCls, primary } = adminFieldCls(dark);
   const [date, setDate] = useState<string>(initial?.date || ymdLocal());
   const [period, setPeriod] = useState<string>(initial?.period || '');
@@ -3002,6 +3135,19 @@ function AdminSubForm({ initial, names, dark, th, user, onClose, ghost }: { init
     try {
       if (initial) await setDoc(doc(db, 'sub_log', initial.id), payload);
       else await addDoc(collection(db, 'sub_log'), payload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'sub_log', [
+          [
+            formatBackupTimestamp(),
+            payload.date,
+            payload.period,
+            payload.room,
+            payload.absent,
+            payload.sub,
+            [payload.reason, payload.note].filter(Boolean).join(' · '),
+          ],
+        ]);
+      }
       onClose();
     } catch {
       setBusy(false);
@@ -3092,7 +3238,7 @@ function AdminResourceForm({ initial, kind, existing, dark, th, user, onClose, g
   );
 }
 
-function AdminBookingForm({ kind, resource, qtyMax, presetDate, presetPeriods, periodOptions, bookings, roomOccupied, dark, th, user, onClose, ghost, lang }: { kind: string; resource: string; qtyMax?: number; presetDate: string; presetPeriods: string[]; periodOptions: [string, string][]; bookings: Booking[]; roomOccupied: (room: string, d: string, ps: string[]) => string[]; dark: boolean; th: boolean; user: any; onClose: () => void; ghost: string; lang: string }) {
+function AdminBookingForm({ kind, resource, qtyMax, presetDate, presetPeriods, periodOptions, bookings, roomOccupied, dark, th, user, accessToken, onClose, ghost, lang }: { kind: string; resource: string; qtyMax?: number; presetDate: string; presetPeriods: string[]; periodOptions: [string, string][]; bookings: Booking[]; roomOccupied: (room: string, d: string, ps: string[]) => string[]; dark: boolean; th: boolean; user: any; accessToken?: string | null; onClose: () => void; ghost: string; lang: string }) {
   const { inputCls, labelCls, errCls, primary } = adminFieldCls(dark);
   const isEq = kind === 'equipment';
   const [date, setDate] = useState<string>(presetDate);
@@ -3129,6 +3275,18 @@ function AdminBookingForm({ kind, resource, qtyMax, presetDate, presetPeriods, p
     setBusy(true);
     try {
       await addDoc(collection(db, 'bookings'), payload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'bookings', [
+          [
+            formatBackupTimestamp(),
+            payload.date,
+            payload.periods.join(', '),
+            `${payload.resource}${payload.kind === 'equipment' ? ` (×${payload.qty})` : ''}`,
+            payload.who,
+            [payload.purpose, payload.note].filter(Boolean).join(' · '),
+          ],
+        ]);
+      }
       onClose();
     } catch {
       setBusy(false);
@@ -3162,7 +3320,7 @@ function AdminBookingForm({ kind, resource, qtyMax, presetDate, presetPeriods, p
   );
 }
 
-function AdminBookingPanel({ scheduleData, theme, lang, user }: { scheduleData: any; theme: string; lang: string; user: any }) {
+function AdminBookingPanel({ scheduleData, theme, lang, user, accessToken }: { scheduleData: any; theme: string; lang: string; user: any; accessToken?: string | null }) {
   const th = lang === 'th';
   const dark = theme === 'dark';
   const { inputCls, labelCls, card, errCls, primary, ghost, outline } = adminFieldCls(dark);
@@ -3268,8 +3426,42 @@ function AdminBookingPanel({ scheduleData, theme, lang, user }: { scheduleData: 
   const dt0 = new Date(date + 'T00:00:00');
   const weekend = !isNaN(dt0.getTime()) && (dt0.getDay() === 0 || dt0.getDay() === 6);
 
+  const bookingHistoryRecords = useMemo<HistoryRecord[]>(
+    () =>
+      bookings.map((b) => ({
+        id: b.id,
+        date: b.date,
+        person: b.who,
+        status: b.kind,
+        statusLabel: b.kind === 'room' ? (th ? 'ห้อง' : 'Room') : th ? 'อุปกรณ์' : 'Equipment',
+        title: `${b.resource}${b.kind === 'equipment' ? ` ×${b.qty}` : ''} — ${b.who}`,
+        detail: [b.purpose, b.note].filter(Boolean).join(' · '),
+        columns: [
+          { label: th ? 'คาบ' : 'Periods', value: b.periods.join(', ') || '—' },
+          { label: th ? 'วัตถุประสงค์' : 'Purpose', value: b.purpose || '—' },
+        ],
+        backupRowWithoutTimestamp: [
+          b.date || '',
+          b.periods.join(', '),
+          `${b.resource}${b.kind === 'equipment' ? ` (×${b.qty})` : ''}`,
+          b.who || '',
+          [b.purpose, b.note].filter(Boolean).join(' · '),
+        ],
+      })),
+    [bookings, th]
+  );
+
   return (
     <div className="flex flex-col gap-3">
+      <SectionBackupHistoryBar
+        sectionKey="bookings"
+        records={bookingHistoryRecords}
+        accessToken={accessToken}
+        user={user}
+        lang={lang === 'en' ? 'en' : 'th'}
+        theme={dark ? 'dark' : 'light'}
+        compact
+      />
       <div className="flex flex-wrap gap-1.5">
         <button type="button" className={chip(sub === 'rooms')} onClick={() => setSub('rooms')}>{th ? 'จองห้อง' : 'Rooms'}</button>
         <button type="button" className={chip(sub === 'equipment')} onClick={() => setSub('equipment')}>{th ? 'อุปกรณ์' : 'Equipment'}</button>
@@ -3439,7 +3631,7 @@ function AdminBookingPanel({ scheduleData, theme, lang, user }: { scheduleData: 
       )}
 
       {resForm && <AdminResourceForm initial={resForm.item} kind={resForm.kind} existing={resources} dark={dark} th={th} user={user} onClose={() => setResForm(null)} ghost={ghost} />}
-      {bookForm && <AdminBookingForm kind={bookForm.kind} resource={bookForm.resource} qtyMax={bookForm.qtyMax} presetDate={date} presetPeriods={bookForm.kind === 'room' ? pick : []} periodOptions={periodOptions} bookings={bookings} roomOccupied={roomOccupied} dark={dark} th={th} user={user} onClose={() => setBookForm(null)} ghost={ghost} lang={lang} />}
+      {bookForm && <AdminBookingForm kind={bookForm.kind} resource={bookForm.resource} qtyMax={bookForm.qtyMax} presetDate={date} presetPeriods={bookForm.kind === 'room' ? pick : []} periodOptions={periodOptions} bookings={bookings} roomOccupied={roomOccupied} dark={dark} th={th} user={user} accessToken={accessToken} onClose={() => setBookForm(null)} ghost={ghost} lang={lang} />}
     </div>
   );
 }
@@ -3524,6 +3716,7 @@ function AdminToolbox({
           theme={theme}
           lang={lang}
           user={user}
+          accessToken={accessToken}
           onStartQuickEval={(prefill) => {
             setEvalPrefill(prefill);
             setSec('quick-eval');
@@ -3531,12 +3724,12 @@ function AdminToolbox({
         />
       )}
       {sec === 'assistant' && <AdminDocAssistant theme={theme} lang={lang} />}
-      {sec === 'library' && <AdminDocLibrary theme={theme} lang={lang} user={user} />}
-      {sec === 'forms' && <AdminDocLibrary theme={theme} lang={lang} user={user} fixedCat="form" />}
+      {sec === 'library' && <AdminDocLibrary theme={theme} lang={lang} user={user} accessToken={accessToken} />}
+      {sec === 'forms' && <AdminDocLibrary theme={theme} lang={lang} user={user} accessToken={accessToken} fixedCat="form" />}
       {sec === 'summary' && <AdminEvalSummary teacherData={teacherData} normalizeDate={normalizeDate} semesterLabelText={semesterLabelText} theme={theme} lang={lang} />}
       {sec === 'hours' && <AdminHours scheduleData={scheduleData} theme={theme} lang={lang} />}
-      {sec === 'subs' && <AdminSubLog scheduleData={scheduleData} theme={theme} lang={lang} user={user} />}
-      {sec === 'booking' && <AdminBookingPanel scheduleData={scheduleData} theme={theme} lang={lang} user={user} />}
+      {sec === 'subs' && <AdminSubLog scheduleData={scheduleData} theme={theme} lang={lang} user={user} accessToken={accessToken} />}
+      {sec === 'booking' && <AdminBookingPanel scheduleData={scheduleData} theme={theme} lang={lang} user={user} accessToken={accessToken} />}
     </div>
   );
 }
@@ -6133,7 +6326,14 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
     };
   }, [rows, selectedAspectDetail, selectedRadarTeacher, radarTimeFilter, coTeacherIdx, dateIdx, evaluatorIdx, commentIdx]);
 
+  useEffect(() => {
+    if (!loading || data) {
+      dismissBootSplash();
+    }
+  }, [loading, data]);
+
   if (loading && !data) {
+    if (isBootSplashVisible()) return null;
     return <WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />;
   }
 
@@ -6774,8 +6974,8 @@ export default function Dashboard({ accessToken, user, lang, setLang, theme, set
           {!sidebarCollapsed && (
             <div className="px-1.5 sm:px-2.5 md:px-3 lg:px-4 py-1">
               <div className={cn(
-                "p-2 sm:p-2.5 rounded-2xl border overflow-hidden hidden sm:block",
-                theme === 'dark' ? "bg-slate-900/30 border-slate-800/60" : "bg-white/30 border-white/40"
+                "p-2 sm:p-2.5 rounded-2xl overflow-hidden hidden sm:block",
+                theme === 'dark' ? "border bg-slate-900/30 border-slate-800/60" : "border-[2.5px] border-white bg-white/30"
               )}>
                 <p className={cn("text-[7.5px] md:text-[8px] font-bold uppercase tracking-widest mb-0.5 truncate", theme === 'dark' ? "text-slate-500" : "text-purple-500/70")}>{t.syncStatus}</p>
                 <div className="flex items-center gap-1 sm:gap-1.5">
@@ -7289,10 +7489,10 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       window.open('https://jvservice.jv.ac.th/login', '_blank');
                     }}
                     className={cn(
-                      "p-4 sm:p-6 rounded-2xl sm:rounded-3xl border cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
+                      "p-4 sm:p-6 rounded-2xl sm:rounded-3xl cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
                       theme === 'dark' 
-                        ? "bg-slate-900 border-slate-800 shadow-emerald-500/5 hover:border-emerald-500/30" 
-                        : "bg-emerald-50/25 border-emerald-100/50 hover:bg-emerald-50/40 hover:border-emerald-300 shadow-sm shadow-slate-200/50"
+                        ? "border bg-slate-900 border-slate-800 shadow-emerald-500/5 hover:border-emerald-500/30" 
+                        : "border-[2.5px] border-white bg-emerald-50/25 hover:bg-emerald-50/40 hover:border-white shadow-sm shadow-slate-200/50"
                     )}
                   >
                     <div className="flex items-center gap-3 sm:gap-6 z-10 text-left">
@@ -7303,10 +7503,10 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         <UserCheck className="w-5 h-5 sm:w-8 sm:h-8 text-emerald-500" />
                       </div>
                       <div>
-                        <span className={cn("text-[7.5px] sm:text-[10px] font-black uppercase tracking-widest block opacity-70", theme === 'dark' ? "text-emerald-400" : "text-emerald-700")}>
+                        <span className={cn("text-[9.5px] sm:text-[11px] font-black uppercase tracking-widest block opacity-70", theme === 'dark' ? "text-emerald-400" : "text-emerald-700")}>
                           {lang === 'th' ? 'ระบบตรวจเช็คเวลาเรียนและเข้าสอน' : 'Class Attendance Portal'}
                         </span>
-                        <h4 className={cn("text-xs sm:text-2xl font-black tracking-tight mt-1", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
+                        <h4 className={cn("text-[15px] sm:text-[22px] md:text-[24px] lg:text-[26px] font-black tracking-tight leading-tight mt-1", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
                           {lang === 'th' ? 'เช็คชื่อเข้าชั้นเรียน' : 'Class Attendance'}
                         </h4>
                       </div>
@@ -7328,10 +7528,10 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       openEvaluationForm();
                     }}
                     className={cn(
-                      "p-4 sm:p-6 rounded-2xl sm:rounded-3xl border cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
+                      "p-4 sm:p-6 rounded-2xl sm:rounded-3xl cursor-pointer relative overflow-hidden transition-all group flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-3xs",
                       theme === 'dark' 
-                        ? "bg-slate-900 border-slate-800 shadow-rose-500/5 hover:border-rose-500/30" 
-                        : "bg-rose-50/25 border-rose-100/50 hover:bg-rose-50/40 hover:border-rose-300 shadow-sm shadow-slate-200/50"
+                        ? "border bg-slate-900 border-slate-800 shadow-rose-500/5 hover:border-rose-500/30" 
+                        : "border-[2.5px] border-white bg-rose-50/25 hover:bg-rose-50/40 hover:border-white shadow-sm shadow-slate-200/50"
                     )}
                   >
                     <div className="flex items-center gap-3 sm:gap-6 z-10 text-left">
@@ -7342,10 +7542,10 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                         <NotebookPen className="w-5 h-5 sm:w-8 sm:h-8 text-rose-500" />
                       </div>
                       <div>
-                        <span className={cn("text-[7.5px] sm:text-[10px] font-black uppercase tracking-widest block opacity-70", theme === 'dark' ? "text-rose-400" : "text-rose-700")}>
+                        <span className={cn("text-[9.5px] sm:text-[11px] font-black uppercase tracking-widest block opacity-70", theme === 'dark' ? "text-rose-400" : "text-rose-700")}>
                           {lang === 'th' ? 'การประเมินการจัดการเรียนสอน' : 'Teaching Evaluation'}
                         </span>
-                        <h4 className={cn("text-xs sm:text-2xl font-black tracking-tight mt-1", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
+                        <h4 className={cn("text-[15px] sm:text-[22px] md:text-[24px] lg:text-[26px] font-black tracking-tight leading-tight mt-1", theme === 'dark' ? "text-slate-100" : "text-purple-900")}>
                           {lang === 'th' ? 'แบบประเมินครู' : 'Evaluation Form'}
                         </h4>
                       </div>
@@ -8346,10 +8546,19 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                 )}
 
                 {/* AI-Driven Advisor & Strengths Section */}
-                <section className="relative overflow-hidden w-full p-4 sm:p-8 rounded-2xl sm:rounded-3xl border transition-all flex flex-col bg-slate-900/10 dark:bg-slate-900/40 border-purple-100 dark:border-purple-900/20 shadow-xs">
-                  {/* Glowing neon bg decoration */}
-                  <div className="absolute top-0 right-0 w-64 h-64 bg-fuchsia-500/10 dark:bg-fuchsia-500/5 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20 opacity-40 animate-pulse" />
-                  <div className="absolute bottom-0 left-0 w-48 h-48 bg-purple-500/10 dark:bg-purple-500/5 rounded-full blur-2xl pointer-events-none -ml-16 -mb-16 opacity-30" />
+                <section className={cn(
+                  "relative overflow-hidden w-full p-4 sm:p-8 rounded-2xl sm:rounded-3xl border transition-all flex flex-col",
+                  theme === 'dark'
+                    ? "bg-slate-900/40 border-purple-900/20 shadow-xs"
+                    : "bg-white border-purple-100/80 shadow-sm"
+                )}>
+                  {/* Glowing neon bg decoration (dark mode only to keep light card crisp white) */}
+                  {theme === 'dark' && (
+                    <>
+                      <div className="absolute top-0 right-0 w-64 h-64 bg-fuchsia-500/5 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20 opacity-40 animate-pulse" />
+                      <div className="absolute bottom-0 left-0 w-48 h-48 bg-purple-500/5 rounded-full blur-2xl pointer-events-none -ml-16 -mb-16 opacity-30" />
+                    </>
+                  )}
 
                   <div className="relative z-10 w-full">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
@@ -8390,13 +8599,16 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                     </div>
 
                     {/* Controls Bar: Mobile full-width structured stack / Desktop inline row */}
-                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 mb-4 sm:mb-5 pb-4 sm:pb-5 border-b border-purple-100/20 dark:border-slate-800/40">
+                    <div className={cn(
+                      "flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 mb-4 sm:mb-5 pb-4 sm:pb-5 border-b",
+                      theme === 'dark' ? "border-slate-800/40" : "border-purple-100"
+                    )}>
                       {/* Label row: on mobile shows Perspective label (left) + Target pill (right) */}
                       <div className="flex items-center justify-between gap-2 sm:w-auto">
                         <span className={cn("text-[9.5px] sm:text-xs font-black uppercase tracking-wider shrink-0", theme === 'dark' ? "text-slate-400" : "text-purple-950")}>
                           {lang === 'th' ? 'มุมมองผู้เสนอแนะ:' : 'Analysis Perspective:'}
                         </span>
-                        <span className={cn("sm:hidden text-[8.5px] font-black uppercase tracking-wider py-1 px-2.5 rounded-full border shadow-2xs truncate max-w-[56%]", theme === 'dark' ? "bg-slate-950/50 border-slate-800 text-slate-300" : "bg-white/90 border-purple-100 text-slate-600")}>
+                        <span className={cn("sm:hidden text-[8.5px] font-black uppercase tracking-wider py-1 px-2.5 rounded-full border shadow-2xs truncate max-w-[56%]", theme === 'dark' ? "bg-slate-950/50 border-slate-800 text-slate-300" : "bg-purple-50/70 border-purple-100 text-slate-600")}>
                           {lang === 'th' ? 'เป้าหมาย:' : 'Target:'} <strong className="text-purple-600 dark:text-purple-400 font-black">{selectedRadarTeacher === 'All' ? (lang === 'th' ? 'ครูทุกคน' : 'All Teachers') : selectedRadarTeacher}</strong>
                         </span>
                       </div>
@@ -8404,7 +8616,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       {/* Segmented Toggle: full-width 50/50 grid on mobile, inline on sm+ */}
                       <div className={cn(
                         "grid grid-cols-2 sm:inline-flex w-full sm:w-auto p-1 rounded-xl sm:rounded-full border gap-1",
-                        theme === 'dark' ? "bg-slate-950/50 border-slate-800/80" : "bg-white/75 border-purple-200/60 shadow-2xs"
+                        theme === 'dark' ? "bg-slate-950/50 border-slate-800/80" : "bg-purple-50/70 border-purple-100"
                       )}>
                         <button
                           type="button"
@@ -8453,7 +8665,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                       "rounded-3xl border p-5 sm:p-7 min-h-[140px] flex flex-col justify-center transition-all text-left",
                       theme === 'dark' 
                         ? "bg-slate-950/60 border-slate-800/50" 
-                        : "bg-white/80 border-purple-50/50 shadow-2xs shadow-slate-100"
+                        : "bg-slate-50/70 border-purple-100/80"
                     )}>
                       {isAiAnalyzing ? (
                         <div className="flex flex-col items-center justify-center gap-4 py-8">
@@ -9698,6 +9910,8 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
                   lang={lang}
                   theme={theme}
                   semesterId={selectedSemester.id}
+                  accessToken={accessToken}
+                  user={user}
                 />
               </motion.div>
             ) : activeTab === 'report' ? (
@@ -9754,7 +9968,7 @@ aria-label={lang === 'th' ? 'การแจ้งเตือน' : 'Notificati
               </motion.div>
             ) : activeTab === 'calendar' ? (
               <motion.div key="calendar" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col gap-6 pb-10">
-                <SchoolCalendarPanel events={schoolEvents} error={schoolEventsError} theme={theme} lang={lang} admin={true} user={user} />
+                <SchoolCalendarPanel events={schoolEvents} error={schoolEventsError} theme={theme} lang={lang} admin={true} user={user} accessToken={accessToken} />
               </motion.div>
             ) : activeTab === 'toolbox' && isAdminEmail(user?.email) ? (
               <motion.div key="toolbox" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col gap-6 pb-10">
@@ -10368,7 +10582,7 @@ className={cn(
                   className={cn(
                     "w-full flex items-center gap-3 p-3 rounded-2xl border text-left transition-all active:scale-[0.98]",
                     disabled ? "opacity-50 cursor-not-allowed" : (dark ? "hover:bg-white/10" : "hover:bg-white"),
-                    dark ? "bg-white/5 border-white/10" : "bg-white/70 border-purple-100/70"
+                    dark ? "border bg-white/5 border-white/10" : "border-[2.5px] border-white bg-white/70"
                   )}
                 >
                   <span className={cn("w-9 h-9 rounded-xl flex items-center justify-center shrink-0", dark ? "bg-white/10" : "bg-purple-50")}><Icon className={cn("w-4 h-4", color)} /></span>

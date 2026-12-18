@@ -25,6 +25,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -43,6 +44,8 @@ import {
   type TeacherReport,
 } from './ReportPanel';
 import MonthlyWorkLogPanel from './MonthlyWorkLogPanel';
+import SectionBackupHistoryBar, { type HistoryRecord } from './SectionBackupHistoryBar';
+import { appendBackupRows, formatBackupTimestamp } from '../lib/backupSheetService';
 
 type CareSubTab = 'alerts' | 'worklog' | 'submissions' | 'compliance';
 type SubmissionStatus = 'pending' | 'revision' | 'submitted' | 'approved';
@@ -596,6 +599,22 @@ export default function TeacherCareHub({
         updatedAt: serverTimestamp(),
       };
       await setDoc(doc(db, 'academic_submissions', docId), payload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'academic_submissions', [
+          [
+            formatBackupTimestamp(),
+            payload.semesterId,
+            payload.teacherName,
+            String(payload.syllabus),
+            String(payload.lessonPlan),
+            String(payload.midtermExam),
+            String(payload.finalExam),
+            String(payload.grades),
+            String(payload.teachingLog),
+            payload.notes,
+          ],
+        ]);
+      }
     } catch (err) {
       console.error('Failed to update academic submission:', err);
       try {
@@ -615,7 +634,7 @@ export default function TeacherCareHub({
     const docId = makeSubmissionDocId(safeSemesterId, editingSub.teacherKey);
     setSavingKey('modal-sub');
     try {
-      await setDoc(doc(db, 'academic_submissions', docId), {
+      const payload = {
         semesterId: safeSemesterId,
         teacherKey: editingSub.teacherKey.slice(0, 120),
         teacherName: editingSub.teacherName.slice(0, 120),
@@ -628,7 +647,24 @@ export default function TeacherCareHub({
         notes: editingSub.notes.trim().slice(0, 500),
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      await setDoc(doc(db, 'academic_submissions', docId), payload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'academic_submissions', [
+          [
+            formatBackupTimestamp(),
+            payload.semesterId,
+            payload.teacherName,
+            payload.syllabus,
+            payload.lessonPlan,
+            payload.midtermExam,
+            payload.finalExam,
+            payload.grades,
+            payload.teachingLog,
+            payload.notes,
+          ],
+        ]);
+      }
       setEditingSub(null);
       showToast(th ? 'บันทึกเช็กลิสต์เอกสารแล้ว' : 'Submission checklist saved');
     } catch (err) {
@@ -652,7 +688,7 @@ export default function TeacherCareHub({
     const trimmed = nextNote.trim().slice(0, 500);
     setSavingKey(`note:${report.key}`);
     try {
-      await setDoc(doc(db, 'academic_submissions', docId), {
+      const payload = {
         semesterId: safeSemesterId,
         teacherKey: report.key.slice(0, 120),
         teacherName: report.name.slice(0, 120),
@@ -665,7 +701,24 @@ export default function TeacherCareHub({
         notes: trimmed,
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      await setDoc(doc(db, 'academic_submissions', docId), payload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'academic_submissions', [
+          [
+            formatBackupTimestamp(),
+            payload.semesterId,
+            payload.teacherName,
+            payload.syllabus,
+            payload.lessonPlan,
+            payload.midtermExam,
+            payload.finalExam,
+            payload.grades,
+            payload.teachingLog,
+            payload.notes,
+          ],
+        ]);
+      }
       setNoteDrafts((prev) => {
         const copy = { ...prev };
         delete copy[report.key];
@@ -698,7 +751,7 @@ export default function TeacherCareHub({
     const docId = makeComplianceDocId(tKey);
     setSavingKey('modal-comp');
     try {
-      await setDoc(doc(db, 'teacher_compliance', docId), {
+      const payload = {
         teacherKey: tKey.slice(0, 120),
         teacherName: cleanedName.slice(0, 120),
         nationality: editingComp.nationality.trim().slice(0, 60),
@@ -710,7 +763,23 @@ export default function TeacherCareHub({
         notes: editingComp.notes.trim().slice(0, 500),
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      await setDoc(doc(db, 'teacher_compliance', docId), payload);
+      if (accessToken) {
+        void appendBackupRows(accessToken, 'teacher_compliance', [
+          [
+            formatBackupTimestamp(),
+            payload.teacherName,
+            payload.nationality,
+            payload.passportExpiry,
+            payload.visaExpiry,
+            payload.workPermitExpiry,
+            payload.teachingPermitExpiry,
+            payload.contractEnd,
+            payload.notes,
+          ],
+        ]);
+      }
       setEditingComp(null);
       showToast(th ? 'บันทึกวันหมดอายุเอกสารเรียบร้อยแล้ว' : 'Document dates saved');
     } catch (err) {
@@ -742,6 +811,147 @@ export default function TeacherCareHub({
       setSavingKey(null);
     }
   };
+
+  const formatSubStatusLabel = (s: SubmissionStatus) => {
+    if (s === 'approved') return th ? 'ตรวจผ่าน' : 'Approved';
+    if (s === 'submitted') return th ? 'ส่งแล้ว' : 'Submitted';
+    if (s === 'revision') return th ? 'รอแก้ไข' : 'Revision';
+    return th ? 'ยังไม่ส่ง' : 'Pending';
+  };
+
+  const mapSubmissionToHistory = (rec: AcademicSubmissionRecord): HistoryRecord => {
+    const doneCount = DELIVERABLES.filter(
+      (d) => rec[d.key] === 'submitted' || rec[d.key] === 'approved'
+    ).length;
+    const hasRevision = DELIVERABLES.some((d) => rec[d.key] === 'revision');
+    const overallStatus =
+      doneCount === DELIVERABLES.length ? 'complete' : hasRevision ? 'revision' : doneCount > 0 ? 'in_progress' : 'pending';
+    const overallLabel =
+      overallStatus === 'complete'
+        ? th
+          ? 'ครบทุกข้อ'
+          : 'Complete'
+        : overallStatus === 'revision'
+        ? th
+          ? 'รอแก้ไข'
+          : 'Revision'
+        : overallStatus === 'in_progress'
+        ? th
+          ? `ส่งแล้ว ${doneCount}/${DELIVERABLES.length}`
+          : `${doneCount}/${DELIVERABLES.length} done`
+        : th
+        ? 'ยังไม่ส่ง'
+        : 'Pending';
+    let dateStr = '';
+    const upd: any = rec.updatedAt;
+    if (upd && typeof upd.toDate === 'function') {
+      const dt = upd.toDate() as Date;
+      dateStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    } else {
+      dateStr = new Date().toISOString().slice(0, 10);
+    }
+    return {
+      id: rec.id,
+      date: dateStr,
+      semester: rec.semesterId,
+      person: rec.teacherName,
+      status: overallStatus,
+      statusLabel: overallLabel,
+      title: `${rec.teacherName} (${doneCount}/${DELIVERABLES.length})`,
+      detail: rec.notes || '',
+      columns: DELIVERABLES.map((d) => ({
+        label: th ? d.shortTh : d.shortEn,
+        value: formatSubStatusLabel(rec[d.key] || 'pending'),
+      })),
+      backupRowWithoutTimestamp: [
+        rec.semesterId || '',
+        rec.teacherName || '',
+        rec.syllabus || 'pending',
+        rec.lessonPlan || 'pending',
+        rec.midtermExam || 'pending',
+        rec.finalExam || 'pending',
+        rec.grades || 'pending',
+        rec.teachingLog || 'pending',
+        rec.notes || '',
+      ],
+    };
+  };
+
+  const submissionHistoryRecords = useMemo(
+    () => (Object.values(submissionDocs) as AcademicSubmissionRecord[]).map(mapSubmissionToHistory),
+    [submissionDocs, th]
+  );
+
+  const loadAllSubmissionHistory = async (): Promise<HistoryRecord[]> => {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'academic_submissions'), where('semesterId', '>=', '2500-1'), limit(300))
+      );
+      return snap.docs.map((d) =>
+        mapSubmissionToHistory({ id: d.id, ...(d.data() as Omit<AcademicSubmissionRecord, 'id'>) })
+      );
+    } catch (err) {
+      console.error('Failed loading full academic submission history:', err);
+      return submissionHistoryRecords;
+    }
+  };
+
+  const complianceHistoryRecords = useMemo<HistoryRecord[]>(() => {
+    return (Object.values(complianceDocs) as ComplianceRecord[]).map((rec) => {
+      const dates = COMPLIANCE_FIELDS.map((f) => rec[f.key]).filter(Boolean);
+      const nearestDate = dates.sort()[0] || '';
+      const tones = COMPLIANCE_FIELDS.map((f) => getExpiryTone(calcDaysUntil(rec[f.key])));
+      const status = tones.includes('expired')
+        ? 'expired'
+        : tones.includes('urgent')
+        ? 'urgent'
+        : tones.includes('soon')
+        ? 'soon'
+        : 'valid';
+      const statusLabel =
+        status === 'expired'
+          ? th
+            ? 'หมดอายุแล้ว'
+            : 'Expired'
+          : status === 'urgent'
+          ? th
+            ? 'เร่งด่วน (≤30 วัน)'
+            : 'Urgent (≤30d)'
+          : status === 'soon'
+          ? th
+            ? 'ใกล้หมดอายุ'
+            : 'Soon'
+          : th
+          ? 'ปกติ'
+          : 'Valid';
+      return {
+        id: rec.id,
+        date: nearestDate || new Date().toISOString().slice(0, 10),
+        person: rec.teacherName,
+        status,
+        statusLabel,
+        title: `${rec.teacherName}${rec.nationality ? ` (${rec.nationality})` : ''}`,
+        detail: rec.notes || '',
+        columns: [
+          { label: 'Passport', value: rec.passportExpiry || '—' },
+          { label: 'Non-B Visa', value: rec.visaExpiry || '—' },
+          { label: 'Work Permit', value: rec.workPermitExpiry || '—' },
+          { label: th ? 'คุรุสภา' : 'Teaching Permit', value: rec.teachingPermitExpiry || '—' },
+          { label: th ? 'สัญญาจ้าง' : 'Contract End', value: rec.contractEnd || '—' },
+        ],
+        backupRowWithoutTimestamp: [
+          rec.teacherName || '',
+          rec.nationality || '',
+          rec.passportExpiry || '',
+          rec.visaExpiry || '',
+          rec.workPermitExpiry || '',
+          rec.teachingPermitExpiry || '',
+          rec.contractEnd || '',
+          rec.notes || '',
+        ],
+      };
+    });
+  }, [complianceDocs, th]);
 
   // Filtered lists
   const queryLower = searchTerm.trim().toLowerCase();
@@ -1347,6 +1557,17 @@ export default function TeacherCareHub({
             </div>
           </div>
 
+          <SectionBackupHistoryBar
+            sectionKey="academic_submissions"
+            records={submissionHistoryRecords}
+            loadAllHistory={loadAllSubmissionHistory}
+            accessToken={accessToken}
+            user={user}
+            lang={lang}
+            theme={theme}
+            onNotify={showToast}
+          />
+
           {/* Teacher Cards Checklist Grid (No horizontal scroll) */}
           <div className={cn('rounded-2xl sm:rounded-[2rem] border overflow-hidden', cardCls)}>
             <div
@@ -1684,6 +1905,16 @@ export default function TeacherCareHub({
                   </button>
                 ))}
               </div>
+
+              <SectionBackupHistoryBar
+                sectionKey="teacher_compliance"
+                records={complianceHistoryRecords}
+                accessToken={accessToken}
+                user={user}
+                lang={lang}
+                theme={theme}
+                onNotify={showToast}
+              />
 
               {/* Compliance table */}
               <div className={cn('rounded-2xl sm:rounded-[2rem] border overflow-hidden', cardCls)}>

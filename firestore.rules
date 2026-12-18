@@ -265,6 +265,14 @@ service cloud.firestore {
         && data.sharedDocLabel is string && data.sharedDocLabel.size() <= 120
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
     }
+    function isValidBackupSettings(data) {
+      return data.keys().hasAll(['spreadsheetId','spreadsheetUrl','title','updatedBy','updatedAt'])
+        && data.keys().hasOnly(['spreadsheetId','spreadsheetUrl','title','updatedBy','updatedAt'])
+        && data.spreadsheetId is string && data.spreadsheetId.size() >= 10 && data.spreadsheetId.size() <= 120 && data.spreadsheetId.matches('^[A-Za-z0-9_-]{10,120}$')
+        && data.spreadsheetUrl is string && data.spreadsheetUrl.size() <= 500 && data.spreadsheetUrl.matches('^https://docs[.]google[.]com/spreadsheets/d/[A-Za-z0-9_-]+.*$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
 
     // Admin-only toolbox data: document library, substitution log, rooms/equipment, bookings
     match /doc_library/{docId} {
@@ -436,6 +444,23 @@ service cloud.firestore {
         && request.resource.data.updatedBy == request.auth.uid
         && request.resource.data.updatedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sharedDocUrl','sharedDocLabel','updatedBy','updatedAt']);
+      allow delete: if isAdmin() && settingId == 'default';
+    }
+    // Master Google Sheet backup configuration for all in-app data-entry forms (school users read default; admin manages)
+    match /backup_settings/{settingId} {
+      allow get: if isSchoolUser() && settingId == 'default';
+      allow list: if false;
+      allow create: if isAdmin()
+        && settingId == 'default'
+        && isValidBackupSettings(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && settingId == 'default'
+        && isValidBackupSettings(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['spreadsheetId','spreadsheetUrl','title','updatedBy','updatedAt']);
       allow delete: if isAdmin() && settingId == 'default';
     }
     // sheets_cache: no client access at all (covered by the default deny above)

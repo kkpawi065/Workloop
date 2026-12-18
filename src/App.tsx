@@ -6,6 +6,7 @@ import { cn } from './lib/utils';
 import { Sun, Moon, ArrowRight } from 'lucide-react';
 import { translations, Language } from './constants/translations';
 import WorkLoopLoader from './components/WorkLoopLoader';
+import { hasFreshCachedSession, isBootSplashVisible, dismissBootSplash } from './lib/bootSplash';
 
 const loadDashboard = () => import('./components/Dashboard');
 const Dashboard = lazy(loadDashboard);
@@ -54,7 +55,7 @@ function WorkLoopLogo({ className }: { className?: string }) {
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => hasFreshCachedSession());
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lang, setLang] = useState<Language>('en');
@@ -71,13 +72,9 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    // Preload Dashboard bundle in the background if a cached session exists
-    try {
-      if (localStorage.getItem('workloop_access_token')) {
-        void loadDashboard();
-      }
-    } catch {
-      /* ignore */
+    // Preload Dashboard bundle in the background if a fresh cached session exists
+    if (hasFreshCachedSession()) {
+      void loadDashboard();
     }
     const unsubscribe = initAuth(
       (currentUser, accessToken) => {
@@ -90,10 +87,17 @@ export default function App() {
         setUser(null);
         setToken(null);
         setLoading(false);
+        dismissBootSplash();
       }
     );
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!loading && !(user && token)) {
+      dismissBootSplash();
+    }
+  }, [loading, user, token]);
 
   const handleLogin = async () => {
     if (signingIn) return;
@@ -125,7 +129,7 @@ export default function App() {
   if (user && token) {
     return (
       <MotionConfig reducedMotion="user">
-        <Suspense fallback={<WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />}>
+        <Suspense fallback={isBootSplashVisible() ? null : <WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />}>
           <Dashboard accessToken={token} user={user} lang={lang} setLang={setLang} theme={theme} setTheme={setTheme} />
           <ExportPreviewModal lang={lang} />
         </Suspense>
@@ -134,6 +138,7 @@ export default function App() {
   }
 
   if (loading) {
+    if (isBootSplashVisible()) return null;
     return (
       <MotionConfig reducedMotion="user">
         <WorkLoopLoader lang={lang} theme={theme} appName={t.appName} fullScreen />

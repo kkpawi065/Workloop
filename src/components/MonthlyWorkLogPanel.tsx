@@ -27,6 +27,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -42,6 +43,8 @@ import { isAdminEmail } from '../constants/access';
 import { cn } from '../lib/utils';
 import { cleanForeignName, nameKey, type TeacherReport } from './ReportPanel';
 import { loadSavedReportTemplate, type ReportTemplateId } from './ReportPdfTemplates';
+import SectionBackupHistoryBar, { type HistoryRecord } from './SectionBackupHistoryBar';
+import { appendBackupRows, formatBackupTimestamp } from '../lib/backupSheetService';
 
 export interface WorkLogEntry {
   id: string;
@@ -1355,6 +1358,24 @@ export default function MonthlyWorkLogPanel({
         });
       }
       setStatus(finalStatus);
+      // Non-blocking auto-backup to linked Google Sheet (only filled entries)
+      if (accessToken && cleanedEntries.length > 0) {
+        const ts = formatBackupTimestamp();
+        const backupRows = cleanedEntries.map((entry) => [
+          ts,
+          safeSemesterId,
+          monthKey,
+          activeTeacherName,
+          entry.date,
+          entry.dayType === 'special' ? 'Special/Weekend' : 'Weekday',
+          entry.timeRange || '',
+          entry.details || '',
+          entry.remark || '',
+          mutableFields.submitterName,
+          finalStatus,
+        ]);
+        void appendBackupRows(accessToken, 'monthly_work_logs', backupRows);
+      }
       onNotify?.(
         customNotify
           ? th
@@ -1681,8 +1702,91 @@ export default function MonthlyWorkLogPanel({
     };
   };
 
+  const buildWorkLogHistoryFromRecords = (records: MonthlyWorkLogRecord[]): HistoryRecord[] => {
+    const out: HistoryRecord[] = [];
+    records.forEach((log) => {
+      const stLabel =
+        log.status === 'verified'
+          ? th
+            ? 'รับรองแล้ว'
+            : 'Verified'
+          : log.status === 'submitted'
+          ? th
+            ? 'ส่งแล้ว'
+            : 'Submitted'
+          : th
+          ? 'ฉบับร่าง'
+          : 'Draft';
+      const list = Array.isArray(log.entries) ? log.entries : [];
+      list.forEach((entry, idx) => {
+        if (!entry.details?.trim() && !entry.remark?.trim() && entry.dayType !== 'special') return;
+        const dayTypeText = entry.dayType === 'special' ? (th ? 'วันหยุด/พิเศษ' : 'Special') : th ? 'วันทำการ' : 'Weekday';
+        out.push({
+          id: `${log.id}_${entry.id || idx}`,
+          date: entry.date || `${log.monthKey}-01`,
+          semester: log.semesterId,
+          person: log.teacherName,
+          status: log.status,
+          statusLabel: stLabel,
+          title: `${log.teacherName} — ${entry.details || (th ? 'บันทึกงาน' : 'Work entry')}`,
+          detail: entry.remark || '',
+          columns: [
+            { label: th ? 'เดือน' : 'Month', value: log.monthKey },
+            { label: th ? 'เวลา' : 'Time', value: entry.timeRange || '—' },
+            { label: th ? 'ประเภทวัน' : 'Type', value: dayTypeText },
+            { label: th ? 'ผู้บันทึก' : 'Submitter', value: log.submitterName || log.teacherName },
+          ],
+          backupRowWithoutTimestamp: [
+            log.semesterId || '',
+            log.monthKey || '',
+            log.teacherName || '',
+            entry.date || '',
+            entry.dayType === 'special' ? 'Special/Weekend' : 'Weekday',
+            entry.timeRange || '',
+            entry.details || '',
+            entry.remark || '',
+            log.submitterName || log.teacherName || '',
+            log.status || 'draft',
+          ],
+        });
+      });
+    });
+    return out.sort((a, b) => b.date.localeCompare(a.date));
+  };
+
+  const worklogHistoryRecords = useMemo(
+    () => buildWorkLogHistoryFromRecords(Object.values(logsByTeacher) as MonthlyWorkLogRecord[]),
+    [logsByTeacher, th]
+  );
+
+  const loadAllWorklogHistory = async (): Promise<HistoryRecord[]> => {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'monthly_work_logs'), where('monthKey', '>=', '2000-01'), limit(300))
+      );
+      const allLogs: MonthlyWorkLogRecord[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<MonthlyWorkLogRecord, 'id'>),
+      }));
+      return buildWorkLogHistoryFromRecords(allLogs);
+    } catch (err) {
+      console.error('Failed loading full worklog history:', err);
+      return worklogHistoryRecords;
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
+      <SectionBackupHistoryBar
+        sectionKey="monthly_work_logs"
+        records={worklogHistoryRecords}
+        loadAllHistory={loadAllWorklogHistory}
+        accessToken={accessToken}
+        user={user}
+        lang={lang}
+        theme={theme}
+        onNotify={onNotify}
+      />
       {/* Monthly Submission Overview Strip */}
       <div className={cn('rounded-2xl sm:rounded-[2rem] border p-3.5 sm:p-5', cardCls)}>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-purple-100/70 dark:border-slate-800">

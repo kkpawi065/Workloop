@@ -17,7 +17,9 @@
     <meta name="theme-color" content="#f7effe" />
     <style>
       html,body{margin:0;height:100%;background:linear-gradient(135deg,#fff0f8 0%,#f7effe 45%,#edf4ff 100%);font-family:"Quicksand",ui-sans-serif,system-ui,sans-serif}
-      .wl-boot{position:relative;height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;overflow:hidden}
+      #wl-boot-splash{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;overflow:hidden;background:linear-gradient(135deg,#fff0f8 0%,#f7effe 45%,#edf4ff 100%);transition:opacity 220ms ease}
+      .wl-boot-glow{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+      .wl-boot-orb{position:absolute;border-radius:9999px}
       .wl-boot-inner{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;user-select:none}
       .wl-boot-title{display:inline-flex;align-items:baseline;justify-content:center;font-size:2.25rem;font-weight:500;letter-spacing:-.025em;line-height:1;color:#352360}
       .wl-boot-sub{margin:8px 0 0;font-size:13px;font-weight:500;line-height:1;color:rgba(53,35,96,.55)}
@@ -27,14 +29,21 @@
     </style>
   </head>
   <body>
-    <div id="root">
-      <div class="wl-boot" role="status" aria-label="Loading">
-        <div class="wl-boot-inner">
-          <div class="wl-boot-title"><span>W</span><span>o</span><span>r</span><span>k</span><span>L</span><span class="wl-boot-eye"></span><span class="wl-boot-eye"></span><span>p</span></div>
-          <p class="wl-boot-sub">Foreign Languages Department</p>
-        </div>
+    <div id="root"></div>
+    <div id="wl-boot-splash" role="status" aria-label="Loading">
+      <div class="wl-boot-glow" aria-hidden="true">
+        <div class="wl-boot-orb" style="top:-80px;left:-48px;width:320px;height:320px;background:#f9a8d4;opacity:.48;filter:blur(70px)"></div>
+        <div class="wl-boot-orb" style="top:33%;right:-64px;width:352px;height:352px;background:#a78bfa;opacity:.4;filter:blur(80px)"></div>
+        <div class="wl-boot-orb" style="bottom:-96px;left:25%;width:320px;height:320px;background:#93c5fd;opacity:.45;filter:blur(70px)"></div>
+      </div>
+      <div class="wl-boot-inner">
+        <div class="wl-boot-title"><span>W</span><span>o</span><span>r</span><span>k</span><span>L</span><span class="wl-boot-eye"></span><span class="wl-boot-eye"></span><span>p</span></div>
+        <p class="wl-boot-sub">Foreign Languages Department</p>
       </div>
     </div>
+    <script>
+      (function(){try{var t=localStorage.getItem('workloop_access_token');var at=Number(localStorage.getItem('workloop_access_token_at')||0);if(!t||!at||Date.now()-at>=3000000){var el=document.getElementById('wl-boot-splash');if(el)el.remove();}}catch(e){var el=document.getElementById('wl-boot-splash');if(el)el.remove();}})();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

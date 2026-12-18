@@ -49,6 +49,8 @@ interface ScheduleViewerProps {
   lang: Language;
   theme: 'light' | 'dark';
   semesterId?: string;
+  accessToken?: string | null;
+  user?: any;
 }
 
 interface ScheduleItem {
@@ -417,7 +419,9 @@ export default function ScheduleViewer({
   onRefresh,
   lang,
   theme,
-  semesterId
+  semesterId,
+  accessToken,
+  user,
 }: ScheduleViewerProps) {
   const [activeViewMode, setActiveViewMode] = useState<'grid' | 'list'>('grid');
   const [activeTab, setActiveTab] = useState<'schedule' | 'vacancies' | 'overlay' | 'substitute'>('schedule');
@@ -7259,6 +7263,8 @@ export default function ScheduleViewer({
           semesterId={semesterId || '2569-1'}
           lang={lang}
           theme={theme}
+          accessToken={accessToken}
+          user={user}
         />
       ) : (() => {
         // High-fidelity validation logic within local scope
